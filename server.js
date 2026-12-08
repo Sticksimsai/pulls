@@ -165,7 +165,7 @@ app.post('/api/identify', owner, wrap(async (req, res) => {
 }));
 
 /* ---------- cards ---------- */
-const CARD_FIELDS = ['name', 'set_name', 'number', 'rarity', 'variant', 'condition', 'lang', 'value_gbp', 'price_source', 'notes', 'box_id', 'tcg_id', 'official_img', 'links', 'price_detail'];
+const CARD_FIELDS = ['value_locked', 'name', 'set_name', 'number', 'rarity', 'variant', 'condition', 'lang', 'value_gbp', 'price_source', 'notes', 'box_id', 'tcg_id', 'official_img', 'links', 'price_detail'];
 function pick(body) {
   const o = {};
   for (const k of CARD_FIELDS) if (k in body) o[k] = body[k] === '' ? null : body[k];
@@ -202,6 +202,7 @@ app.post('/api/cards', owner, wrap(async (req, res) => {
 
 app.patch('/api/cards/:id', owner, wrap(async (req, res) => {
   const f = pick(req.body || {});
+  if ('value_gbp' in f && /estimate|sold|sale|research/i.test(f.price_source || '')) f.value_locked = true;
   const keys = Object.keys(f);
   const id = parseInt(req.params.id, 10);
   if (keys.length) await pool.query(`UPDATE cards SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [id, ...keys.map(k => f[k])]);
@@ -215,25 +216,27 @@ app.delete('/api/cards/:id', owner, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-async function reprice(row) {
+async function reprice(row, { force = false } = {}) {
   if (!row.tcg_id) return false;
+  if (row.value_locked && !force) return false;
   const card = await getCard(row.tcg_id);
   const p = await priceCandidate(card, row.variant || '');
   if (p.gbp == null) return false;
-  await pool.query('UPDATE cards SET value_gbp=$2, price_source=$3, price_detail=$4, checked_at=now(), links=$5 WHERE id=$1',
+  await pool.query('UPDATE cards SET value_gbp=$2, price_source=$3, price_detail=$4, checked_at=now(), links=$5, value_locked=false WHERE id=$1',
     [row.id, p.gbp, p.source, JSON.stringify(p.detail), JSON.stringify(card.links)]);
   return true;
 }
 app.post('/api/cards/:id/reprice', owner, wrap(async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM cards WHERE id = $1', [parseInt(req.params.id, 10)]);
   if (!rows[0]) return res.status(404).json({ error: 'No such card.' });
-  res.json({ updated: await reprice(rows[0]) });
+  res.json({ updated: await reprice(rows[0], { force: true }) });
 }));
 app.post('/api/reprice-all', owner, wrap(async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM cards WHERE tcg_id IS NOT NULL');
   let n = 0;
-  for (const r of rows) { try { if (await reprice(r)) n++; } catch (e) { console.warn('reprice', r.id, e.message); } }
-  res.json({ updated: n, of: rows.length });
+  let kept = 0;
+  for (const r of rows) { if (r.value_locked) { kept++; continue; } try { if (await reprice(r)) n++; } catch (e) { console.warn('reprice', r.id, e.message); } }
+  res.json({ updated: n, of: rows.length - kept, kept });
 }));
 
 /* ---------- boxes ---------- */
@@ -269,6 +272,53 @@ app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '
 app.get('*', sendIndex);
 
 const port = process.env.PORT || 3000;
+/* ---------- one-off data fixes (each runs once) ---------- */
+const BOX_FOR_SET = [[/delta reign/i, 'delta-reign'], [/30th/i, '30th-celebration-jp'], [/^151$/i, 'sv151-pack'], [/black bolt|white flare/i, 'unova-heavy-hitters']];
+// US TCGplayer market for the Japanese M6a cards, from a price guide updated 7 Dec 2026.
+const JP_US = { '076': 1.45, '105': 2.98, '106': 3.30, '114': 2.20, '118': 1.76, '132': 17.45, '134': 26.90, '158': 5.02 };
+const GRADING = {
+  'sv10.5w-151': 'Grading: worth it if flawless. PSA 10 about $330; about 1 in 5 graded copies gets a 10.',
+  'sv10.5b-110': 'Grading: worth it if flawless. PSA 10 about $305.',
+  'M6a-132': 'Grading: worth it if flawless. PSA 9 about $53, PSA 10 $141–194.',
+  'sv10.5b-158': 'Grading: good bet. About 63% of graded copies get a PSA 10 ($73–90).',
+  'me06-111': 'Grading: only if perfect. PSA 10 $50–81.',
+  'me06-108': 'Grading: a gamble. PSA 10 about $52, no gem-rate data yet.',
+  'sv10.5b-149': 'Grading: no. Only about 11% get a PSA 10.'
+};
+async function once(key, fn) {
+  const { rowCount } = await pool.query('SELECT 1 FROM meta WHERE key=$1', [key]);
+  if (rowCount) return;
+  await fn();
+  await pool.query('INSERT INTO meta (key) VALUES ($1) ON CONFLICT DO NOTHING', [key]);
+  console.log('data fix done:', key);
+}
+async function fixes() {
+  await once('2026-12-08-prices', async () => {
+    const { rows } = await pool.query('SELECT * FROM cards');
+    const fx = await rates();
+    for (const c of rows) {
+      const set = { };
+      // old pokemontcg.io ids (stale prices) -> TCGdex
+      const m = /^([rz])sv10pt5-(\d+)$/.exec(c.tcg_id || '');
+      if (m) { set.tcg_id = `tcgdex:en:sv10.5${m[1] === 'z' ? 'b' : 'w'}-${String(m[2]).padStart(3, '0')}`; set.number = String(m[2]).padStart(3, '0'); }
+      if (/^tcgdex:ja:/.test(c.tcg_id || '')) set.lang = 'Japanese';
+      if (!c.box_id) { const hit = BOX_FOR_SET.find(([re]) => re.test(c.set_name || '')); if (hit) set.box_id = hit[1]; }
+      const key = (set.tcg_id || c.tcg_id || '').replace(/^tcgdex:\w+:/, '');
+      if (GRADING[key] && !(c.notes || '').includes('Grading:')) set.notes = [c.notes, GRADING[key]].filter(Boolean).join('\n');
+      const jm = /^tcgdex:ja:M6a-(\d+)$/.exec(c.tcg_id || '');
+      if (jm && JP_US[jm[1]] != null) {
+        set.value_gbp = Math.round(JP_US[jm[1]] * fx.USDGBP * 100) / 100;
+        set.price_source = 'TCGplayer US market (researched, 7 Dec 2026)';
+        set.value_locked = true; set.checked_at = new Date();
+      }
+      const keys = Object.keys(set);
+      if (keys.length) await pool.query(`UPDATE cards SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(', ')} WHERE id=$1`, [c.id, ...keys.map(k => set[k])]);
+      if (set.tcg_id) { try { await reprice({ ...c, ...set }); } catch (e) { console.warn('fix reprice', c.id, e.message); } }
+    }
+  });
+}
+
 initDb()
+  .then(() => fixes().catch(e => console.warn('fixes failed', e.message)))
   .then(() => app.listen(port, () => { console.log('My Pulls on :' + port); warmOcr(); }))
   .catch(e => { console.error('Startup failed:', e); process.exit(1); });

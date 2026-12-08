@@ -171,7 +171,7 @@ $('showPhoto').addEventListener('click', () => setView('photo'));
 $('showArt').addEventListener('click', () => setView('art'));
 $('repriceAll').addEventListener('click', async e => {
   e.target.disabled = true; toast('Checking prices…');
-  try { const r = await api('/api/reprice-all', { method: 'POST' }); toast(`Updated ${r.updated} of ${r.of} prices`); await load(); } catch (err) { toast(err.message); }
+  try { const r = await api('/api/reprice-all', { method: 'POST' }); toast(`Updated ${r.updated} of ${r.of} prices${r.kept ? ` · kept ${r.kept} set by hand` : ''}`); await load(); } catch (err) { toast(err.message); }
   e.target.disabled = false;
 });
 

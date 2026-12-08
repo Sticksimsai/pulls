@@ -85,6 +85,8 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS photos_card ON photos(card_id);
+    ALTER TABLE cards ADD COLUMN IF NOT EXISTS value_locked BOOLEAN NOT NULL DEFAULT false;
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, done_at TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
 }
 
