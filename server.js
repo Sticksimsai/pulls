@@ -93,8 +93,14 @@ app.post('/api/identify', owner, wrap(async (req, res) => {
   if (read.error) return res.json({ read: null, error: read.error, results: [] });
   if (read.is_card === false) return res.json({ read, error: 'That doesn’t look like a Pokémon card.', results: [] });
   let results = [];
-  try { results = await searchCards({ name: read.name, number: read.number, total: read.total }); }
-  catch (e) { return res.json({ read, error: e.message, results: [] }); }
+  try {
+    if (read.language === 'Japanese' && read.name_ja) {
+      results = await searchCards({ name: read.name_ja, number: read.number }, 'ja').catch(() => []);
+    }
+    const en = await searchCards({ name: read.name, number: read.number, total: read.total });
+    results = results.concat(en);
+  }
+  catch (e) { if (!results.length) return res.json({ read, error: e.message, results: [] }); }
   res.json({ read, results });
 }));
 

@@ -67,7 +67,10 @@ async function dexCandidate(c, lang = 'en') {
     img, thumb: c.image ? c.image + '/low.webp' : null, symbol: null,
     printings: Object.entries(c.variants || {}).filter(([, v]) => v).map(([k]) => k === 'holo' ? 'holofoil' : k === 'normal' ? 'normal' : k === 'reverse' ? 'reverseHolofoil' : k),
     value_gbp: p.gbp, price_source: p.source,
-    links: { cardmarket: null, tcgplayer: null },
+    links: {
+      cardmarket: c.pricing?.cardmarket?.idProduct ? `https://www.cardmarket.com/en/Pokemon/Products?idProduct=${c.pricing.cardmarket.idProduct}` : null,
+      tcgplayer: (() => { const tp = c.pricing?.tcgplayer || {}; const id = Object.values(tp).find(v => v && typeof v === 'object' && v.productId)?.productId; return id ? `https://www.tcgplayer.com/product/${id}` : null; })()
+    },
     raw: { tcgdex: c }
   };
 }
@@ -77,10 +80,10 @@ async function dexPrice(c, variant = '') {
   const cm = c.pricing?.cardmarket || {}, tp = c.pricing?.tcgplayer || {};
   const detail = { fx: { EURGBP: +EURGBP.toFixed(4), USDGBP: +USDGBP.toFixed(4), live, date } };
   let gbp = null, source = null;
-  const pickCm = k => (holo && cm[k + '-holo'] != null) ? cm[k + '-holo'] : cm[k];
-  const trend = pickCm('trend') ?? pickCm('avg30') ?? pickCm('avg');
+  const pickCm = k => (reverse && cm[k + '-holo'] > 0) ? cm[k + '-holo'] : (cm[k] > 0 ? cm[k] : null);
+  const trend = pickCm('trend') || pickCm('avg30') || pickCm('avg');
   if (trend) { detail.cardmarket = { trendEUR: trend, avg30EUR: pickCm('avg30') ?? null, lowEUR: pickCm('low') ?? null, updated: cm.updated }; gbp = trend * EURGBP; source = 'Cardmarket trend'; }
-  const row = reverse ? (tp.reverse || tp['reverse-holofoil']) : (tp.holo || tp.holofoil || tp.normal);
+  const row = reverse ? (tp['reverse-holofoil'] || tp.reverseHolofoil || tp.reverse) : (tp.holofoil || tp.holo || tp.normal || tp['1st-edition-holofoil']);
   if (row && (row.marketPrice || row.midPrice)) {
     detail.tcgplayer = { marketUSD: row.marketPrice ?? null, lowUSD: row.lowPrice ?? null, midUSD: row.midPrice ?? null, updated: tp.updated };
     if (gbp == null) { gbp = (row.marketPrice ?? row.midPrice) * USDGBP; source = 'TCGplayer market'; }
@@ -91,12 +94,14 @@ async function dexPrice(c, variant = '') {
 const clean = s => String(s || '').replace(/["\\]/g, '').trim();
 
 // Search by free text: "Charizard ex 199" or "pikachu" or "199/165".
-export async function searchCards(q) {
+export async function searchCards(q, lang = 'en') {
   let res = [], err = null;
-  try { res = await ptcgSearch(q); } catch (e) { err = e; console.warn('pokemontcg.io search failed:', e.message); }
-  if (!res.length) {
-    try { res = await dexSearch(q, 'en'); } catch (e) { console.warn('TCGdex search failed:', e.message); if (err) throw new Error('The card databases are not answering right now. Try again in a minute, or add it by hand.'); }
+  try { res = await dexSearch(q, lang); } catch (e) { err = e; console.warn('TCGdex search failed:', e.message); }
+  if (!res.length && lang === 'en') {
+    try { res = await ptcgSearch(q); }
+    catch (e) { console.warn('pokemontcg.io search failed:', e.message); if (err) throw new Error('The card databases are not answering right now. Try again in a minute, or add it by hand.'); }
   }
+  if (q.total) res.sort((a, b) => (String(b.total) === String(q.total)) - (String(a.total) === String(q.total)));
   return res;
 }
 async function ptcgSearch({ name, number, total }) {
@@ -197,7 +202,7 @@ export async function identify(base64, mime = 'image/jpeg') {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return { error: 'Auto-identify is off: no ANTHROPIC_API_KEY set.' };
   const prompt = `This is a photo of a Pokémon trading card. Read it carefully and reply with JSON only, no prose:
-{"name": card name exactly as printed in English (translate Japanese names to their official English name), including suffixes like "ex", "V", "VMAX", "Mega"; "number": the collector number before the slash, e.g. "199"; "total": the number after the slash, e.g. "165", or null; "set_code": the small set code printed near the number if visible, e.g. "MEW" or "M6a", or null; "language": "English" or "Japanese" or other; "rarity_guess": one of Common, Uncommon, Rare, Holo Rare, Double Rare, Ultra Rare, Illustration Rare, Special Illustration Rare, Hyper Rare, Art Rare, Special Art Rare, Promo, or null; "variant": "Holo", "Reverse Holo", "Non-holo", "Full Art" or null; "is_card": true if this is a Pokémon card at all; "confidence": 0-1}
+{"name": card name in English (translate Japanese names to their official English name), including suffixes like "ex", "V", "VMAX", "Mega"; "name_ja": the name exactly as printed if the card is Japanese, else null; "number": the collector number before the slash, e.g. "199"; "total": the number after the slash, e.g. "165", or null; "set_code": the small set code printed near the number if visible, e.g. "MEW" or "M6a", or null; "language": "English" or "Japanese" or other; "rarity_guess": one of Common, Uncommon, Rare, Holo Rare, Double Rare, Ultra Rare, Illustration Rare, Special Illustration Rare, Hyper Rare, Art Rare, Special Art Rare, Promo, or null; "variant": "Holo", "Reverse Holo", "Non-holo", "Full Art" or null; "is_card": true if this is a Pokémon card at all; "confidence": 0-1}
 If you cannot read a field, use null.`;
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
