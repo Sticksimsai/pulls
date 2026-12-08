@@ -269,7 +269,13 @@ async function dexSets(lang) {
   return sets;
 }
 const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-export async function lookupByNumber({ number, total, lang = 'en', hint = '' }) {
+const setInfo = {};
+async function setAbbr(lang, id) {
+  const k = lang + ':' + id;
+  if (!setInfo[k]) setInfo[k] = dexFetch(`/${lang}/sets/${encodeURIComponent(id)}`).then(d => d?.abbreviation?.official || null).catch(() => null);
+  return setInfo[k];
+}
+export async function lookupByNumber({ number, total, lang = 'en', hint = '', codes = [] }) {
   const n = String(number || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
   if (!n) return [];
   const t = total ? parseInt(total, 10) : null;
@@ -278,8 +284,16 @@ export async function lookupByNumber({ number, total, lang = 'en', hint = '' }) 
   const named = s => h && norm(s.name).length > 2 && h.includes(norm(s.name));
   let pool = t ? sets.filter(s => s.cardCount?.official === t) : sets.filter(named);
   if (!pool.length && t) pool = sets.filter(named);
-  // sets named in the product (e.g. "Black Bolt" in the Unova box) first, then newest
-  pool = pool.map((s, i) => ({ s, i, score: named(s) ? 1 : 0 })).sort((a, b) => b.score - a.score || b.i - a.i).slice(0, 8).map(x => x.s);
+  // keep only sets named in the product you're opening (e.g. Black Bolt / White Flare for the Unova box)
+  if (h && pool.some(named)) pool = pool.filter(named);
+  // the set code printed by the number (BLK, WHT, MEW...) settles the rest
+  const cs = codes.map(c => String(c).toUpperCase()).filter(c => /^[A-Z]{2,4}$/.test(c));
+  if (cs.length && pool.length > 1) {
+    const ab = await Promise.all(pool.map(s => setAbbr(lang, s.id)));
+    const hit = pool.filter((s, i) => ab[i] && cs.includes(ab[i].toUpperCase()));
+    if (hit.length) pool = hit;
+  }
+  pool = pool.map((s, i) => ({ s, i })).sort((a, b) => b.i - a.i).slice(0, 8).map(x => x.s);
   const ids = [n.padStart(3, '0'), n];
   const found = await Promise.all(pool.map(async s => {
     for (const id of [...new Set(ids)]) {

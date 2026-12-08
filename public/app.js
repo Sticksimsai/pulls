@@ -353,7 +353,8 @@ function findNumber(text) {
   const t = String(text).replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/\\/g, '/');
   const m = [...t.matchAll(/(\d{1,3})\s*\/\s*(\d{2,3})/g)].map(x => ({ number: x[1], total: x[2] }))
     .filter(x => +x.total >= 20 && +x.number > 0);
-  if (m.length) return m.sort((a, b) => b.total.length - a.total.length)[0];
+  const codes = [...new Set((String(text).toUpperCase().match(/\b[A-Z]{3}(?=EN|JP|\b)/g) || []).concat(String(text).toUpperCase().match(/[A-Z]{3}(?=EN)/g) || []))];
+  if (m.length) return { ...m.sort((a, b) => b.total.length - a.total.length)[0], codes };
   const promo = t.match(/\b(SVP|SWSH|SM|XY|BW|MEP)\s?(\d{2,3})\b/i);
   return promo ? { number: promo[1].toUpperCase() + promo[2], total: null } : null;
 }
@@ -430,7 +431,7 @@ async function useShot(dataUrl, fromFile) {
   showResults(r || { results: [], error: 'Couldn’t read this card. Type its number below, e.g. 028/086.' });
 }
 async function lookup(f) {
-  const r = await api(`/api/lookup?number=${encodeURIComponent(f.number)}&total=${encodeURIComponent(f.total || '')}&box=${encodeURIComponent($('scanBox').value)}`);
+  const r = await api(`/api/lookup?number=${encodeURIComponent(f.number)}&total=${encodeURIComponent(f.total || '')}&box=${encodeURIComponent($('scanBox').value)}&codes=${encodeURIComponent((f.codes || []).join(','))}`);
   return r.results || [];
 }
 async function useNumberShot(dataUrl) {
