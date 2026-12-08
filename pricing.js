@@ -1,0 +1,141 @@
+// Card lookup (Pokémon TCG API), prices in GBP, and photo identification (Anthropic).
+
+const TCG = 'https://api.pokemontcg.io/v2';
+const FX_FALLBACK = { EURGBP: 0.85, USDGBP: 0.77 };
+let fx = { ...FX_FALLBACK, at: 0, live: false };
+
+export async function rates() {
+  if (Date.now() - fx.at < 12 * 3600e3) return fx;
+  try {
+    const r = await fetch('https://api.frankfurter.app/latest?base=EUR&symbols=GBP,USD', { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) throw new Error('fx ' + r.status);
+    const j = await r.json();
+    fx = { EURGBP: j.rates.GBP, USDGBP: j.rates.GBP / j.rates.USD, at: Date.now(), live: true, date: j.date };
+  } catch (e) {
+    console.warn('FX lookup failed, using fallback rates:', e.message);
+    fx = { ...fx, at: Date.now() - 11 * 3600e3 }; // retry in about an hour
+  }
+  return fx;
+}
+
+async function tcgFetch(path) {
+  const headers = {};
+  if (process.env.POKEMONTCG_API_KEY) headers['X-Api-Key'] = process.env.POKEMONTCG_API_KEY;
+  const r = await fetch(TCG + path, { headers, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('Card database answered ' + r.status);
+  return r.json();
+}
+
+const clean = s => String(s || '').replace(/["\\]/g, '').trim();
+
+// Search by free text: "Charizard ex 199" or "pikachu" or "199/165".
+export async function searchCards({ name, number, total }) {
+  const parts = [];
+  if (name) parts.push(`name:"${clean(name)}*"`);
+  if (number) parts.push(`number:${clean(number).replace(/^0+(?=\d)/, '')}`);
+  if (total) parts.push(`set.printedTotal:${parseInt(total, 10)}`);
+  if (!parts.length) return [];
+  const tries = [parts.join(' ')];
+  if (total && parts.length > 1) tries.push(parts.filter(p => !p.startsWith('set.')).join(' '));
+  if (name && number) tries.push(`name:"${clean(name)}*"`);
+  for (const q of tries) {
+    const j = await tcgFetch(`/cards?q=${encodeURIComponent(q)}&pageSize=24&orderBy=-set.releaseDate`);
+    if (j.data?.length) return Promise.all(j.data.map(toCandidate));
+  }
+  return [];
+}
+
+export function parseQuery(text) {
+  const t = String(text || '').trim();
+  const m = t.match(/(\d{1,3})\s*\/\s*(\d{1,3})/);
+  let number, total, name = t;
+  if (m) { number = m[1]; total = m[2]; name = t.replace(m[0], '').trim(); }
+  else {
+    const n = t.match(/(?:^|\s)#?(\d{1,3}|[A-Z]{2,4}\d{1,3})$/i);
+    if (n) { number = n[1]; name = t.slice(0, n.index).trim(); }
+  }
+  return { name: name || undefined, number, total };
+}
+
+export async function getCard(id) {
+  const j = await tcgFetch(`/cards/${encodeURIComponent(id)}`);
+  return toCandidate(j.data);
+}
+
+// Pick the best GBP figure for a card and variant.
+export async function priceFor(card, variant = '') {
+  const { EURGBP, USDGBP, live, date } = await rates();
+  const v = variant.toLowerCase();
+  const cm = card.cardmarket?.prices || {};
+  const tp = card.tcgplayer?.prices || {};
+  const reverse = v.includes('reverse');
+  const detail = { fx: { EURGBP: +EURGBP.toFixed(4), USDGBP: +USDGBP.toFixed(4), live, date } };
+  let gbp = null, source = null;
+
+  const cmTrend = reverse ? (cm.reverseHoloTrend ?? cm.reverseHoloAvg30) : (cm.trendPrice ?? cm.avg30 ?? cm.averageSellPrice);
+  if (cmTrend) {
+    detail.cardmarket = { trendEUR: cmTrend, avg30EUR: reverse ? cm.reverseHoloAvg30 : cm.avg30, lowEUR: reverse ? cm.reverseHoloLow : cm.lowPrice, updated: card.cardmarket.updatedAt };
+    gbp = cmTrend * EURGBP; source = 'Cardmarket trend';
+  }
+  const key = reverse ? 'reverseHolofoil' : (Object.keys(tp).find(k => k !== 'reverseHolofoil') || Object.keys(tp)[0]);
+  const tpRow = key && tp[key];
+  if (tpRow?.market || tpRow?.mid) {
+    detail.tcgplayer = { marketUSD: tpRow.market ?? null, lowUSD: tpRow.low ?? null, midUSD: tpRow.mid ?? null, printing: key, updated: card.tcgplayer.updatedAt };
+    if (gbp == null) { gbp = (tpRow.market ?? tpRow.mid) * USDGBP; source = 'TCGplayer market'; }
+  }
+  return { gbp: gbp == null ? null : Math.round(gbp * 100) / 100, source, detail };
+}
+
+async function toCandidate(c) {
+  const p = await priceFor(c);
+  return {
+    tcg_id: c.id,
+    name: c.name,
+    number: c.number,
+    total: c.set?.printedTotal,
+    set_name: c.set?.name,
+    series: c.set?.series,
+    release: c.set?.releaseDate,
+    rarity: c.rarity || null,
+    img: c.images?.large || c.images?.small || null,
+    thumb: c.images?.small || null,
+    symbol: c.set?.images?.symbol || null,
+    printings: Object.keys(c.tcgplayer?.prices || {}),
+    value_gbp: p.gbp,
+    price_source: p.source,
+    links: { cardmarket: c.cardmarket?.url || null, tcgplayer: c.tcgplayer?.url || null },
+    raw: { cardmarket: c.cardmarket || null, tcgplayer: c.tcgplayer || null }
+  };
+}
+
+// Ask Claude to read the card in the photo.
+export async function identify(base64, mime = 'image/jpeg') {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return { error: 'Auto-identify is off: no ANTHROPIC_API_KEY set.' };
+  const prompt = `This is a photo of a Pokémon trading card. Read it carefully and reply with JSON only, no prose:
+{"name": card name exactly as printed in English (translate Japanese names to their official English name), including suffixes like "ex", "V", "VMAX", "Mega"; "number": the collector number before the slash, e.g. "199"; "total": the number after the slash, e.g. "165", or null; "set_code": the small set code printed near the number if visible, e.g. "MEW" or "M6a", or null; "language": "English" or "Japanese" or other; "rarity_guess": one of Common, Uncommon, Rare, Holo Rare, Double Rare, Ultra Rare, Illustration Rare, Special Illustration Rare, Hyper Rare, Art Rare, Special Art Rare, Promo, or null; "variant": "Holo", "Reverse Holo", "Non-holo", "Full Art" or null; "is_card": true if this is a Pokémon card at all; "confidence": 0-1}
+If you cannot read a field, use null.`;
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
+      max_tokens: 500,
+      messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: mime, data: base64 } },
+        { type: 'text', text: prompt }
+      ] }]
+    }),
+    signal: AbortSignal.timeout(45000)
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    console.error('Anthropic error', r.status, t.slice(0, 300));
+    return { error: 'The identify service answered ' + r.status };
+  }
+  const j = await r.json();
+  const text = (j.content || []).map(c => c.text || '').join('');
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) return { error: 'Could not read the card from that photo.' };
+  try { return JSON.parse(m[0]); } catch { return { error: 'Could not read the card from that photo.' }; }
+}

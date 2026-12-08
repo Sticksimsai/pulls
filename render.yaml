@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: mypulls
+    runtime: node
+    region: frankfurt
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Shares the ore-db Postgres instance; the app creates its own "mypulls" database inside it.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ore-db
+          property: connectionString
+      - key: DB_NAME
+        value: mypulls
+      # Same Anthropic key as CLOUT, used to read card photos.
+      - key: ANTHROPIC_API_KEY
+        fromService:
+          name: clout-staging-api-2mez
+          type: web
+          envVarKey: ANTHROPIC_API_KEY
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true

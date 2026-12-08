@@ -1,0 +1,203 @@
+import express from 'express';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { initDb, pool } from './db.js';
+import { searchCards, parseQuery, getCard, priceFor, identify, rates } from './pricing.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '14mb' }));
+
+/* ---------- auth: one owner password, signed cookie ---------- */
+const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const COOKIE = 'mp_owner';
+const sign = v => v + '.' + crypto.createHmac('sha256', SECRET).update(v).digest('base64url');
+function isOwner(req) {
+  const raw = (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith(COOKIE + '='));
+  if (!raw) return false;
+  const val = decodeURIComponent(raw.slice(COOKIE.length + 1));
+  const [exp] = val.split('.');
+  return sign(exp) === val && Number(exp) > Date.now();
+}
+function owner(req, res, next) {
+  if (isOwner(req)) return next();
+  res.status(401).json({ error: 'Sign in to make changes.' });
+}
+const tries = new Map();
+app.post('/api/login', (req, res) => {
+  const ip = req.ip;
+  const t = tries.get(ip) || { n: 0, at: Date.now() };
+  if (Date.now() - t.at > 15 * 60e3) { t.n = 0; t.at = Date.now(); }
+  if (t.n >= 8) return res.status(429).json({ error: 'Too many tries. Wait 15 minutes.' });
+  const pw = String(req.body?.password || '');
+  const want = process.env.ADMIN_PASSWORD || '';
+  const ok = want && pw.length === want.length && crypto.timingSafeEqual(Buffer.from(pw), Buffer.from(want));
+  if (!ok) { t.n++; tries.set(ip, t); return res.status(401).json({ error: 'Wrong password.' }); }
+  tries.delete(ip);
+  const exp = String(Date.now() + 90 * 86400e3);
+  res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(sign(exp))}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=${90 * 86400}`);
+  res.json({ ok: true });
+});
+app.post('/api/logout', (req, res) => {
+  res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=0`);
+  res.json({ ok: true });
+});
+
+const wrap = fn => (req, res) => fn(req, res).catch(e => {
+  console.error(e);
+  res.status(500).json({ error: e.message || 'Something went wrong.' });
+});
+
+/* ---------- read ---------- */
+app.get('/api/state', wrap(async (req, res) => {
+  const [b, c] = await Promise.all([
+    pool.query('SELECT * FROM boxes ORDER BY sort, created_at'),
+    pool.query(`SELECT c.*, (SELECT id FROM photos p WHERE p.card_id = c.id ORDER BY id DESC LIMIT 1) AS photo_id
+                FROM cards c ORDER BY created_at DESC`)
+  ]);
+  const fx = await rates();
+  res.json({
+    owner: isOwner(req),
+    autoId: !!process.env.ANTHROPIC_API_KEY,
+    fx: { EURGBP: fx.EURGBP, USDGBP: fx.USDGBP, live: fx.live, date: fx.date || null },
+    boxes: b.rows.map(r => ({ ...r, paid: Number(r.paid) })),
+    cards: c.rows.map(r => ({ ...r, value_gbp: r.value_gbp == null ? null : Number(r.value_gbp) }))
+  });
+}));
+
+app.get('/api/photo/:id', wrap(async (req, res) => {
+  const { rows } = await pool.query('SELECT mime, data FROM photos WHERE id = $1', [parseInt(req.params.id, 10)]);
+  if (!rows[0]) return res.status(404).end();
+  res.setHeader('Content-Type', rows[0].mime);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.end(rows[0].data);
+}));
+
+app.get('/api/search', wrap(async (req, res) => {
+  const q = parseQuery(req.query.q);
+  res.json({ results: await searchCards(q) });
+}));
+
+/* ---------- scan: photo → read card → candidates ---------- */
+function splitDataUrl(s) {
+  const m = String(s || '').match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
+  if (!m) return null;
+  return { mime: m[1], b64: m[2] };
+}
+app.post('/api/identify', owner, wrap(async (req, res) => {
+  const img = splitDataUrl(req.body?.image);
+  if (!img) return res.status(400).json({ error: 'Send a JPEG or PNG photo.' });
+  const read = await identify(img.b64, img.mime);
+  if (read.error) return res.json({ read: null, error: read.error, results: [] });
+  if (read.is_card === false) return res.json({ read, error: 'That doesn’t look like a Pokémon card.', results: [] });
+  let results = [];
+  try { results = await searchCards({ name: read.name, number: read.number, total: read.total }); }
+  catch (e) { return res.json({ read, error: e.message, results: [] }); }
+  res.json({ read, results });
+}));
+
+/* ---------- cards ---------- */
+const CARD_FIELDS = ['name', 'set_name', 'number', 'rarity', 'variant', 'condition', 'lang', 'value_gbp', 'price_source', 'notes', 'box_id', 'tcg_id', 'official_img', 'links', 'price_detail'];
+function pick(body) {
+  const o = {};
+  for (const k of CARD_FIELDS) if (k in body) o[k] = body[k] === '' ? null : body[k];
+  if ('value_gbp' in o && o.value_gbp != null) { o.value_gbp = Number(o.value_gbp); if (!isFinite(o.value_gbp)) o.value_gbp = null; }
+  for (const k of ['links', 'price_detail']) if (k in o && o[k] != null) o[k] = JSON.stringify(o[k]);
+  return o;
+}
+
+app.post('/api/cards', owner, wrap(async (req, res) => {
+  const body = req.body || {};
+  const f = pick(body);
+  if (!f.name) return res.status(400).json({ error: 'A card needs a name.' });
+  if (f.tcg_id && body.reprice !== false) {
+    try {
+      const card = await getCard(f.tcg_id);
+      const p = await priceFor(card.raw ? { cardmarket: card.raw.cardmarket, tcgplayer: card.raw.tcgplayer } : card, f.variant || '');
+      if (p.gbp != null && body.manual_value !== true) { f.value_gbp = p.gbp; f.price_source = p.source; }
+      f.price_detail = JSON.stringify(p.detail);
+      f.links = JSON.stringify(card.links);
+      f.official_img = f.official_img || card.img;
+    } catch (e) { console.warn('price on add failed', e.message); }
+  }
+  f.checked_at = new Date();
+  const keys = Object.keys(f);
+  const { rows } = await pool.query(
+    `INSERT INTO cards (${keys.join(',')}) VALUES (${keys.map((_, i) => '$' + (i + 1)).join(',')}) RETURNING id`,
+    keys.map(k => f[k])
+  );
+  const id = rows[0].id;
+  const img = splitDataUrl(body.photo);
+  if (img) await pool.query('INSERT INTO photos (card_id, mime, data) VALUES ($1,$2,$3)', [id, img.mime, Buffer.from(img.b64, 'base64')]);
+  res.json({ id });
+}));
+
+app.patch('/api/cards/:id', owner, wrap(async (req, res) => {
+  const f = pick(req.body || {});
+  const keys = Object.keys(f);
+  const id = parseInt(req.params.id, 10);
+  if (keys.length) await pool.query(`UPDATE cards SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [id, ...keys.map(k => f[k])]);
+  const img = splitDataUrl(req.body?.photo);
+  if (img) await pool.query('INSERT INTO photos (card_id, mime, data) VALUES ($1,$2,$3)', [id, img.mime, Buffer.from(img.b64, 'base64')]);
+  res.json({ ok: true });
+}));
+
+app.delete('/api/cards/:id', owner, wrap(async (req, res) => {
+  await pool.query('DELETE FROM cards WHERE id = $1', [parseInt(req.params.id, 10)]);
+  res.json({ ok: true });
+}));
+
+async function reprice(row) {
+  if (!row.tcg_id) return false;
+  const card = await getCard(row.tcg_id);
+  const p = await priceFor({ cardmarket: card.raw.cardmarket, tcgplayer: card.raw.tcgplayer }, row.variant || '');
+  if (p.gbp == null) return false;
+  await pool.query('UPDATE cards SET value_gbp=$2, price_source=$3, price_detail=$4, checked_at=now(), links=$5 WHERE id=$1',
+    [row.id, p.gbp, p.source, JSON.stringify(p.detail), JSON.stringify(card.links)]);
+  return true;
+}
+app.post('/api/cards/:id/reprice', owner, wrap(async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM cards WHERE id = $1', [parseInt(req.params.id, 10)]);
+  if (!rows[0]) return res.status(404).json({ error: 'No such card.' });
+  res.json({ updated: await reprice(rows[0]) });
+}));
+app.post('/api/reprice-all', owner, wrap(async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM cards WHERE tcg_id IS NOT NULL');
+  let n = 0;
+  for (const r of rows) { try { if (await reprice(r)) n++; } catch (e) { console.warn('reprice', r.id, e.message); } }
+  res.json({ updated: n, of: rows.length });
+}));
+
+/* ---------- boxes ---------- */
+app.post('/api/boxes', owner, wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!b.name) return res.status(400).json({ error: 'Give the product a name.' });
+  const id = (String(b.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'box') + '-' + crypto.randomBytes(2).toString('hex');
+  await pool.query(`INSERT INTO boxes (id, name, kind, lang, packs, paid, contents, sort) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [id, b.name, b.kind || null, b.lang || 'English', parseInt(b.packs, 10) || 1, Number(b.paid) || 0, b.contents || null, 50]);
+  res.json({ id });
+}));
+app.patch('/api/boxes/:id', owner, wrap(async (req, res) => {
+  const allowed = ['name', 'kind', 'lang', 'packs', 'opened', 'paid', 'contents', 'market', 'expect', 'sort'];
+  const f = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => allowed.includes(k)));
+  if ('opened' in f) f.opened = Math.max(0, parseInt(f.opened, 10) || 0);
+  const keys = Object.keys(f);
+  if (!keys.length) return res.json({ ok: true });
+  await pool.query(`UPDATE boxes SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [req.params.id, ...keys.map(k => f[k])]);
+  res.json({ ok: true });
+}));
+app.delete('/api/boxes/:id', owner, wrap(async (req, res) => {
+  await pool.query('DELETE FROM boxes WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+app.get('/healthz', (req, res) => res.send('ok'));
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: '1h' }));
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+const port = process.env.PORT || 3000;
+initDb()
+  .then(() => app.listen(port, () => console.log('My Pulls on :' + port)))
+  .catch(e => { console.error('Startup failed:', e); process.exit(1); });

@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#161718">
+<title>My Pulls</title>
+<meta name="description" content="A Pokémon card collection binder: scan pulls with your camera, get them identified and priced in pounds, and track sealed stock against what you spent.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 64 64">
+    <rect x="2" y="2" width="60" height="60" rx="14" fill="#e03a2c"/>
+    <rect x="17" y="10" width="30" height="42" rx="4" fill="#efebe2" transform="rotate(8 32 31)"/>
+    <rect x="21" y="15" width="22" height="18" rx="2" fill="#161718" transform="rotate(8 32 31)"/>
+    <path d="M33 38l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" fill="#e03a2c" stroke="#efebe2" stroke-width="2" stroke-linejoin="round" transform="rotate(8 32 31) translate(-1 -6)"/>
+  </symbol>
+</svg>
+
+<header class="nav" id="nav">
+  <a class="brand" href="#top"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#mark"/></svg><span>MY PULLS</span></a>
+  <nav class="links" aria-label="Sections">
+    <a href="#report">Report</a><a href="#stock">Stock</a><a href="#binder">Binder</a>
+  </nav>
+  <button class="lock" id="lockBtn" aria-label="Sign in to edit"><span id="lockTxt">Sign in</span></button>
+</header>
+
+<section class="intro felt" id="top" aria-label="Intro">
+  <div class="stage" id="stage" aria-hidden="true">
+    <div class="pack" id="pack">
+      <div class="strip"></div>
+      <div class="body"></div>
+      <div class="print"><svg viewBox="0 0 64 64"><use href="#mark"/></svg><b>MY<br>PULLS</b><i>Collector’s pack</i></div>
+      <div class="bc"></div>
+    </div>
+  </div>
+  <div class="hero">
+    <h1>My Pulls</h1>
+    <div class="tot" id="hTotal">£0.00</div>
+    <p id="hSub">Loading the collection…</p>
+    <div class="cue">
+      <button class="btn" id="heroScan">Scan a card</button>
+      <a class="btn ghost" href="#binder">Open the binder</a>
+      <button class="btn ghost" id="again">Open another pack</button>
+    </div>
+  </div>
+</section>
+
+<section class="band report" id="report">
+  <div class="wrap">
+    <h2>Pull report</h2>
+    <div class="kpis">
+      <div class="kpi main"><b id="kValue">£0.00</b><span>Collection value</span></div>
+      <div class="kpi"><b id="kSpent">£0.00</b><span>Spent on sealed</span></div>
+      <div class="kpi"><b id="kNet">£0.00</b><span id="kNetL">Up or down</span></div>
+      <div class="kpi"><b id="kCards">0</b><span>Cards logged</span></div>
+      <div class="kpi"><b id="kPacks">0</b><span>Packs left to open</span></div>
+    </div>
+    <div class="rgrid">
+      <div class="panel">
+        <h3>Top pulls</h3>
+        <ol class="tops" id="tops"></ol>
+      </div>
+      <div class="panel">
+        <h3>Pulled value against cost, by product</h3>
+        <div class="bars" id="bars"></div>
+      </div>
+      <div class="panel">
+        <h3>By rarity</h3>
+        <div class="rar" id="rarity"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band stock" id="stock">
+  <div class="wrap">
+    <div class="head"><h2>Stock and spend</h2><button class="btn small ghost owner-only" id="addBox">Add a product</button></div>
+    <div class="boxes" id="boxes"></div>
+  </div>
+</section>
+
+<section class="band" id="binder">
+  <div class="wrap">
+    <div class="head"><h2>The binder</h2>
+      <div class="seg" role="group" aria-label="Show">
+        <button id="showPhoto" aria-pressed="false">My photos</button><button id="showArt" aria-pressed="true">Official art</button>
+      </div>
+    </div>
+  </div>
+</section>
+<div class="bar" id="bar">
+  <div class="wrap">
+    <div class="ctl">
+      <input id="q" type="search" placeholder="Search name, set or number" aria-label="Search cards">
+      <select id="fBox" aria-label="Filter by product"><option value="">All products</option></select>
+      <select id="sort" aria-label="Sort cards">
+        <option value="value">Highest value</option>
+        <option value="new">Newest first</option>
+        <option value="name">Name A–Z</option>
+        <option value="set">Set and number</option>
+      </select>
+      <button class="btn small ghost owner-only" id="repriceAll">Re-price all</button>
+    </div>
+    <div class="chips" id="chips" role="group" aria-label="Rarity"></div>
+  </div>
+</div>
+<main class="binderband">
+  <div class="wrap sheet">
+    <div class="grid" id="grid"></div>
+    <p class="msg" id="msg">Opening the binder…</p>
+  </div>
+</main>
+<footer>Prices are estimates for raw cards from Cardmarket (converted to pounds) or TCGplayer, via the Pokémon TCG API. <span id="fxNote"></span></footer>
+
+<button class="fab owner-only" id="fab" aria-label="Scan a card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></svg><span>Scan</span></button>
+
+<!-- scanner -->
+<div class="scan" id="scan" hidden>
+  <div class="scanTop">
+    <button class="icon" id="scanClose" aria-label="Close scanner">×</button>
+    <select id="scanBox" aria-label="Pulled from"></select>
+  </div>
+  <div class="viewer" id="viewer">
+    <video id="video" playsinline muted autoplay></video>
+    <img id="still" alt="" hidden>
+    <div class="frame" id="frame"><i></i><i></i><i></i><i></i><div class="laser" id="laser"></div></div>
+    <p class="hint" id="hint">Line the card up inside the frame</p>
+    <div class="flashS" id="flashS"></div>
+  </div>
+  <div class="scanBar" id="scanBar">
+    <label class="icon up" aria-label="Choose a photo"><input type="file" id="file" accept="image/*" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 15l3-3 3 3 2-2 3 3" fill="none" stroke="currentColor" stroke-width="2"/></svg></label>
+    <button class="shutter" id="shutter" aria-label="Take photo"></button>
+    <button class="icon" id="typeIt" aria-label="Search by name instead"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+  </div>
+  <div class="sheetUp" id="results" hidden>
+    <div class="grab"></div>
+    <p class="readout" id="readout"></p>
+    <form class="srch" id="srch"><input id="sq" type="search" placeholder="Name and number, e.g. Charizard ex 199/165" aria-label="Search cards"><button class="btn small">Search</button></form>
+    <div class="cands" id="cands"></div>
+    <button class="btn ghost small manual" id="manual">Not listed? Add it by hand</button>
+  </div>
+  <div class="sheetUp" id="confirm" hidden>
+    <div class="grab"></div>
+    <div class="conf">
+      <img id="cImg" alt="">
+      <form id="cForm">
+        <h3 id="cTitle"></h3>
+        <label>Name<input name="name" required></label>
+        <div class="two"><label>Set<input name="set_name"></label><label>Number<input name="number"></label></div>
+        <div class="two"><label>Rarity<input name="rarity"></label><label>Variant<select name="variant"><option>Holo</option><option>Reverse Holo</option><option>Non-holo</option><option>Full Art</option></select></label></div>
+        <div class="two"><label>Condition<select name="condition"><option>Near Mint</option><option>Lightly Played</option><option>Moderately Played</option><option>Heavily Played</option><option>Damaged</option></select></label><label>Language<select name="lang"><option>English</option><option>Japanese</option><option>Other</option></select></label></div>
+        <div class="two"><label>Value (£)<input name="value_gbp" inputmode="decimal"></label><label>Pulled from<select name="box_id" id="cBox"></select></label></div>
+        <label>Notes<input name="notes" placeholder="e.g. centring looks good"></label>
+        <p class="psrc" id="cSrc"></p>
+        <div class="acts"><button type="button" class="btn ghost" id="cBack">Back</button><button class="btn" id="cSave">Sleeve it</button></div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- card detail -->
+<dialog id="dlg" aria-labelledby="dName">
+  <button class="x" id="dX" aria-label="Close">×</button>
+  <div class="dl">
+    <div class="pic">
+      <div class="toploader" id="flip" tabindex="0" aria-label="Flip between your photo and the official art">
+        <div class="face front" id="dFront"></div><div class="face back" id="dBack"></div>
+      </div>
+      <p class="fliphint" id="fliphint">Tap to flip</p>
+    </div>
+    <div class="info">
+      <h2 id="dName"></h2>
+      <div class="sub" id="dSet"></div>
+      <div class="v" id="dVal"></div>
+      <div class="sub" id="dSrc"></div>
+      <div class="prices" id="dPrices"></div>
+      <dl id="dList"></dl>
+      <p class="note" id="dNote"></p>
+      <div class="dlinks" id="dLinks"></div>
+      <div class="acts owner-only">
+        <button class="btn small ghost" id="dEdit">Edit</button>
+        <button class="btn small ghost" id="dReprice">Re-price</button>
+        <label class="btn small ghost">Add photo<input type="file" id="dPhoto" accept="image/*" hidden></label>
+        <button class="btn small ghost danger" id="dDel">Delete</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="login" class="small">
+  <form id="loginForm">
+    <h2>Sign in to edit</h2>
+    <p class="sub">Only you can scan, edit and delete. Anyone with the link can look.</p>
+    <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+    <p class="err" id="loginErr"></p>
+    <div class="acts"><button type="button" class="btn ghost" id="loginCancel">Cancel</button><button class="btn">Sign in</button></div>
+  </form>
+</dialog>
+
+<dialog id="boxDlg" class="small">
+  <form id="boxForm">
+    <h2>Add a product</h2>
+    <label>Name<input name="name" required placeholder="e.g. Prismatic Evolutions ETB"></label>
+    <div class="two"><label>Type<input name="kind" placeholder="Booster box, ETB…"></label><label>Language<select name="lang"><option>English</option><option>Japanese</option></select></label></div>
+    <div class="two"><label>Packs<input name="packs" inputmode="numeric" required></label><label>Paid (£)<input name="paid" inputmode="decimal" required></label></div>
+    <div class="acts"><button type="button" class="btn ghost" id="boxCancel">Cancel</button><button class="btn">Add</button></div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>
