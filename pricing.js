@@ -85,7 +85,7 @@ async function dexCandidate(c, lang = 'en') {
   const img = c.image ? c.image + '/high.webp' : null;
   return {
     tcg_id: `tcgdex:${lang}:${c.id}`, name: en || c.name, name_local: lang !== 'en' ? c.name : null, number: c.localId, total: c.set?.cardCount?.official,
-    set_name: lang === 'ja' ? `${c.set?.name || ''} (Japanese)`.trim() : c.set?.name, lang: lang === 'ja' ? 'Japanese' : 'English', series: null, release: null, rarity: c.rarity || null,
+    set_name: lang === 'ja' ? `${c.set?.name || ''} (Japanese)`.trim() : c.set?.name, lang: lang === 'ja' ? 'Japanese' : 'English', series: null, release: null, rarity: c.rarity && c.rarity !== 'None' ? c.rarity : null,
     img, thumb: c.image ? c.image + '/low.webp' : null, symbol: null,
     printings: Object.entries(c.variants || {}).filter(([, v]) => v).map(([k]) => k === 'holo' ? 'holofoil' : k === 'normal' ? 'normal' : k === 'reverse' ? 'reverseHolofoil' : k),
     value_gbp: p.gbp, price_source: p.source,
