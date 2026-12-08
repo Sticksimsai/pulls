@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initDb, pool } from './db.js';
-import { searchCards, parseQuery, getCard, priceFor, identify, rates } from './pricing.js';
+import { searchCards, parseQuery, getCard, priceCandidate, identify, rates } from './pricing.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -115,7 +115,7 @@ app.post('/api/cards', owner, wrap(async (req, res) => {
   if (f.tcg_id && body.reprice !== false) {
     try {
       const card = await getCard(f.tcg_id);
-      const p = await priceFor(card.raw ? { cardmarket: card.raw.cardmarket, tcgplayer: card.raw.tcgplayer } : card, f.variant || '');
+      const p = await priceCandidate(card, f.variant || '');
       if (p.gbp != null && body.manual_value !== true) { f.value_gbp = p.gbp; f.price_source = p.source; }
       f.price_detail = JSON.stringify(p.detail);
       f.links = JSON.stringify(card.links);
@@ -152,7 +152,7 @@ app.delete('/api/cards/:id', owner, wrap(async (req, res) => {
 async function reprice(row) {
   if (!row.tcg_id) return false;
   const card = await getCard(row.tcg_id);
-  const p = await priceFor({ cardmarket: card.raw.cardmarket, tcgplayer: card.raw.tcgplayer }, row.variant || '');
+  const p = await priceCandidate(card, row.variant || '');
   if (p.gbp == null) return false;
   await pool.query('UPDATE cards SET value_gbp=$2, price_source=$3, price_detail=$4, checked_at=now(), links=$5 WHERE id=$1',
     [row.id, p.gbp, p.source, JSON.stringify(p.detail), JSON.stringify(card.links)]);

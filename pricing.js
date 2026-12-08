@@ -18,26 +18,97 @@ export async function rates() {
   return fx;
 }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function tcgFetch(path) {
   const headers = {};
   if (process.env.POKEMONTCG_API_KEY) headers['X-Api-Key'] = process.env.POKEMONTCG_API_KEY;
-  const r = await fetch(TCG + path, { headers, signal: AbortSignal.timeout(15000) });
-  if (!r.ok) throw new Error('Card database answered ' + r.status);
+  let last;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(TCG + path, { headers, signal: AbortSignal.timeout(20000) });
+      if (r.ok) return r.json();
+      last = new Error('Card database answered ' + r.status);
+      if (r.status < 500 && r.status !== 429) break;
+    } catch (e) { last = e; }
+    await sleep(700 * (i + 1));
+  }
+  throw last;
+}
+
+/* ---- TCGdex: free, multilingual; used when pokemontcg.io is down or has no match ---- */
+const DEX = 'https://api.tcgdex.net/v2';
+async function dexFetch(path) {
+  const r = await fetch(DEX + path, { signal: AbortSignal.timeout(15000) });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('TCGdex answered ' + r.status);
   return r.json();
+}
+async function dexSearch({ name, number }, lang = 'en') {
+  if (!name && !number) return [];
+  const tries = [];
+  const n = number ? String(number).replace(/^0+(?=\d)/, '') : null;
+  if (name && n) tries.push(`name=${encodeURIComponent(name)}&localId=${encodeURIComponent(n)}`);
+  if (name) tries.push(`name=${encodeURIComponent(name)}`);
+  for (const q of tries) {
+    const list = await dexFetch(`/${lang}/cards?${q}&pagination:itemsPerPage=24`);
+    if (Array.isArray(list) && list.length) {
+      const full = await Promise.all(list.slice(0, 18).map(c => dexFetch(`/${lang}/cards/${encodeURIComponent(c.id)}`).catch(() => null)));
+      return Promise.all(full.filter(Boolean).reverse().map(c => dexCandidate(c, lang)));
+    }
+  }
+  return [];
+}
+async function dexCandidate(c, lang = 'en') {
+  const p = await dexPrice(c, '');
+  const img = c.image ? c.image + '/high.webp' : null;
+  return {
+    tcg_id: `tcgdex:${lang}:${c.id}`, name: c.name, number: c.localId, total: c.set?.cardCount?.official,
+    set_name: c.set?.name, series: null, release: null, rarity: c.rarity || null,
+    img, thumb: c.image ? c.image + '/low.webp' : null, symbol: null,
+    printings: Object.entries(c.variants || {}).filter(([, v]) => v).map(([k]) => k === 'holo' ? 'holofoil' : k === 'normal' ? 'normal' : k === 'reverse' ? 'reverseHolofoil' : k),
+    value_gbp: p.gbp, price_source: p.source,
+    links: { cardmarket: null, tcgplayer: null },
+    raw: { tcgdex: c }
+  };
+}
+async function dexPrice(c, variant = '') {
+  const { EURGBP, USDGBP, live, date } = await rates();
+  const v = variant.toLowerCase(), reverse = v.includes('reverse'), holo = v.includes('holo') && !reverse;
+  const cm = c.pricing?.cardmarket || {}, tp = c.pricing?.tcgplayer || {};
+  const detail = { fx: { EURGBP: +EURGBP.toFixed(4), USDGBP: +USDGBP.toFixed(4), live, date } };
+  let gbp = null, source = null;
+  const pickCm = k => (holo && cm[k + '-holo'] != null) ? cm[k + '-holo'] : cm[k];
+  const trend = pickCm('trend') ?? pickCm('avg30') ?? pickCm('avg');
+  if (trend) { detail.cardmarket = { trendEUR: trend, avg30EUR: pickCm('avg30') ?? null, lowEUR: pickCm('low') ?? null, updated: cm.updated }; gbp = trend * EURGBP; source = 'Cardmarket trend'; }
+  const row = reverse ? (tp.reverse || tp['reverse-holofoil']) : (tp.holo || tp.holofoil || tp.normal);
+  if (row && (row.marketPrice || row.midPrice)) {
+    detail.tcgplayer = { marketUSD: row.marketPrice ?? null, lowUSD: row.lowPrice ?? null, midUSD: row.midPrice ?? null, updated: tp.updated };
+    if (gbp == null) { gbp = (row.marketPrice ?? row.midPrice) * USDGBP; source = 'TCGplayer market'; }
+  }
+  return { gbp: gbp == null ? null : Math.round(gbp * 100) / 100, source, detail };
 }
 
 const clean = s => String(s || '').replace(/["\\]/g, '').trim();
 
 // Search by free text: "Charizard ex 199" or "pikachu" or "199/165".
-export async function searchCards({ name, number, total }) {
+export async function searchCards(q) {
+  let res = [], err = null;
+  try { res = await ptcgSearch(q); } catch (e) { err = e; console.warn('pokemontcg.io search failed:', e.message); }
+  if (!res.length) {
+    try { res = await dexSearch(q, 'en'); } catch (e) { console.warn('TCGdex search failed:', e.message); if (err) throw new Error('The card databases are not answering right now. Try again in a minute, or add it by hand.'); }
+  }
+  return res;
+}
+async function ptcgSearch({ name, number, total }) {
   const parts = [];
-  if (name) parts.push(`name:"${clean(name)}*"`);
+  if (name) parts.push(`name:"${clean(name)}"`);
   if (number) parts.push(`number:${clean(number).replace(/^0+(?=\d)/, '')}`);
   if (total) parts.push(`set.printedTotal:${parseInt(total, 10)}`);
   if (!parts.length) return [];
   const tries = [parts.join(' ')];
   if (total && parts.length > 1) tries.push(parts.filter(p => !p.startsWith('set.')).join(' '));
-  if (name && number) tries.push(`name:"${clean(name)}*"`);
+  if (name && number) tries.push(`name:"${clean(name)}"`);
+  if (name) tries.push(`name:"${clean(name)}*"`);
   for (const q of tries) {
     const j = await tcgFetch(`/cards?q=${encodeURIComponent(q)}&pageSize=24&orderBy=-set.releaseDate`);
     if (j.data?.length) return Promise.all(j.data.map(toCandidate));
@@ -58,8 +129,19 @@ export function parseQuery(text) {
 }
 
 export async function getCard(id) {
+  if (String(id).startsWith('tcgdex:')) {
+    const [, lang, cid] = String(id).split(':');
+    const c = await dexFetch(`/${lang}/cards/${encodeURIComponent(cid)}`);
+    if (!c) throw new Error('Card not found');
+    return dexCandidate(c, lang);
+  }
   const j = await tcgFetch(`/cards/${encodeURIComponent(id)}`);
   return toCandidate(j.data);
+}
+// Price a candidate from getCard for a given variant.
+export async function priceCandidate(cand, variant = '') {
+  if (cand.raw?.tcgdex) return dexPrice(cand.raw.tcgdex, variant);
+  return priceFor({ cardmarket: cand.raw?.cardmarket, tcgplayer: cand.raw?.tcgplayer }, variant);
 }
 
 // Pick the best GBP figure for a card and variant.
