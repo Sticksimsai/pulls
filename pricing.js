@@ -66,12 +66,26 @@ async function dexSearch({ name, number }, lang = 'en') {
   }
   return [];
 }
+const enNames = new Map();
+async function englishName(c) {
+  const id = Array.isArray(c.dexId) ? c.dexId[0] : null;
+  if (!id) return null;
+  if (!enNames.has(id)) enNames.set(id, fetch(`https://pokeapi.co/api/v2/pokemon-species/${id}`, { signal: AbortSignal.timeout(8000) })
+    .then(r => r.ok ? r.json() : null).then(j => j?.names?.find(n => n.language?.name === 'en')?.name || null).catch(() => null));
+  const base = await enNames.get(id);
+  if (!base) return null;
+  const n = String(c.name || '');
+  const pre = n.startsWith('メガ') ? 'Mega ' : n.startsWith('アローラ') ? 'Alolan ' : n.startsWith('ガラル') ? 'Galarian ' : n.startsWith('ヒスイ') ? 'Hisuian ' : n.startsWith('パルデア') ? 'Paldean ' : '';
+  const suf = /ex$/i.test(n) ? ' ex' : /VMAX$/.test(n) ? ' VMAX' : /VSTAR$/.test(n) ? ' VSTAR' : /V$/.test(n) ? ' V' : /GX$/.test(n) ? '-GX' : /EX$/.test(n) ? '-EX' : '';
+  return pre + base + suf;
+}
 async function dexCandidate(c, lang = 'en') {
   const p = await dexPrice(c, '');
+  const en = lang !== 'en' ? await englishName(c) : null;
   const img = c.image ? c.image + '/high.webp' : null;
   return {
-    tcg_id: `tcgdex:${lang}:${c.id}`, name: c.name, number: c.localId, total: c.set?.cardCount?.official,
-    set_name: c.set?.name, series: null, release: null, rarity: c.rarity || null,
+    tcg_id: `tcgdex:${lang}:${c.id}`, name: en || c.name, name_local: lang !== 'en' ? c.name : null, number: c.localId, total: c.set?.cardCount?.official,
+    set_name: lang === 'ja' ? `${c.set?.name || ''} (Japanese)`.trim() : c.set?.name, lang: lang === 'ja' ? 'Japanese' : 'English', series: null, release: null, rarity: c.rarity || null,
     img, thumb: c.image ? c.image + '/low.webp' : null, symbol: null,
     printings: Object.entries(c.variants || {}).filter(([, v]) => v).map(([k]) => k === 'holo' ? 'holofoil' : k === 'normal' ? 'normal' : k === 'reverse' ? 'reverseHolofoil' : k),
     value_gbp: p.gbp, price_source: p.source,

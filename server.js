@@ -1,6 +1,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { initDb, pool } from './db.js';
 import { searchCards, parseQuery, getCard, priceCandidate, identify, rates, marketFor, lookupByNumber } from './pricing.js';
@@ -87,6 +88,7 @@ app.get('/api/search', wrap(async (req, res) => {
   const { hint, lang } = await boxHint(req.query.box);
   if (!q.name && q.number) {
     let r = await lookupByNumber({ number: q.number, total: q.total, lang, hint });
+    if (!req.query.box) r = r.concat(await lookupByNumber({ number: q.number, total: q.total, lang: 'ja', hint }).catch(() => []));
     if (!r.length && lang !== 'en') r = await lookupByNumber({ number: q.number, total: q.total, lang: 'en', hint });
     if (!r.length) r = await searchCards(q).catch(() => []);
     return res.json({ results: slim(r) });
@@ -99,6 +101,7 @@ app.get('/api/lookup', wrap(async (req, res) => {
   const debug = req.query.debug ? { lang, hint } : null;
   let r = await lookupByNumber({ number: req.query.number, total: req.query.total, lang, hint, codes, debug });
   if (debug) return res.json({ debug, results: slim(r) });
+  if (!req.query.box) r = r.concat(await lookupByNumber({ number: req.query.number, total: req.query.total, lang: 'ja', hint, codes }).catch(() => []));
   if (!r.length && lang !== 'en') r = await lookupByNumber({ number: req.query.number, total: req.query.total, lang: 'en', hint, codes });
   res.json({ results: slim(r) });
 }));
@@ -240,8 +243,13 @@ app.delete('/api/boxes/:id', owner, wrap(async (req, res) => {
 }));
 
 app.get('/healthz', (req, res) => res.send('ok'));
-app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: '1h' }));
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+const VER = (process.env.RENDER_GIT_COMMIT || String(Date.now())).slice(0, 10);
+const INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
+  .replace('/app.js"', `/app.js?v=${VER}"`).replace('/app.css"', `/app.css?v=${VER}"`);
+const sendIndex = (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.type('html').send(INDEX); };
+app.get(['/', '/index.html'], sendIndex);
+app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '1y', setHeaders: (res, p) => { if (!/\.(js|css)$/.test(p)) res.setHeader('Cache-Control', 'public, max-age=3600'); } }));
+app.get('*', sendIndex);
 
 const port = process.env.PORT || 3000;
 initDb()

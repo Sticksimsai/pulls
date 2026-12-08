@@ -286,6 +286,13 @@ function fileToJpeg(file, max = 1280) {
   });
 }
 // Crop the video to the on-screen card frame.
+function grabFull() {
+  const v = $('video'); if (!v.videoWidth) return null;
+  const k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight)), c = document.createElement('canvas');
+  c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', .85);
+}
 function grabFrame() {
   const v = $('video'), fr = $('frame').getBoundingClientRect(), vr = v.getBoundingClientRect();
   const vw = v.videoWidth, vh = v.videoHeight;
@@ -405,8 +412,8 @@ $('scanClose').addEventListener('click', closeScanner);
 $('scanBox').addEventListener('change', () => { try { localStorage.setItem('mpBox', $('scanBox').value); } catch {} });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('scan').hidden) closeScanner(); });
 
-async function useShot(dataUrl, fromFile) {
-  if (mode === 'num') return useNumberShot(dataUrl);
+async function useShot(dataUrl, fromFile, full) {
+  if (mode === 'num') return useNumberShot(dataUrl, full || dataUrl);
   keepPhoto = true;
   shot = dataUrl;
   $('still').src = dataUrl; $('still').hidden = false; $('video').hidden = true;
@@ -434,8 +441,9 @@ async function lookup(f) {
   const r = await api(`/api/lookup?number=${encodeURIComponent(f.number)}&total=${encodeURIComponent(f.total || '')}&box=${encodeURIComponent($('scanBox').value)}&codes=${encodeURIComponent((f.codes || []).join(','))}`);
   return r.results || [];
 }
-async function useNumberShot(dataUrl) {
-  keepPhoto = false; shot = null;
+let fullShot = null;
+async function useNumberShot(dataUrl, full) {
+  keepPhoto = false; shot = null; fullShot = full || null;
   $('still').src = dataUrl; $('still').hidden = false; $('video').hidden = true;
   $('flashS').classList.remove('go'); void $('flashS').offsetWidth; $('flashS').classList.add('go');
   if (navigator.vibrate) navigator.vibrate(30);
@@ -454,7 +462,8 @@ async function useNumberShot(dataUrl) {
 }
 $('shutter').addEventListener('click', () => {
   if (!stream || !$('video').videoWidth) { $('file').click(); return; }
-  useShot(grabFrame());
+  const full = mode === 'num' ? grabFull() : null;
+  useShot(grabFrame(), false, full);
 });
 $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; useShot(await fileToJpeg(f, mode === 'num' ? 2400 : 1280)); });
 $('typeIt').addEventListener('click', () => showResults({ results: [] }));
@@ -472,7 +481,7 @@ function showResults(r) {
 let cands = [];
 function renderCands(list) {
   cands = list;
-  $('cands').innerHTML = list.map((c, i) => `<button class="cand" data-i="${i}" style="animation-delay:${i * 40}ms">${safeUrl(c.thumb) ? `<img src="${esc(c.thumb)}" alt="" loading="lazy">` : '<img alt="">'}<b>${esc(c.name)}</b><span>${esc(c.set_name)} · ${esc(c.number)}${c.total ? '/' + esc(c.total) : ''}</span><span>${esc(c.rarity || '')}</span><span class="pr">${c.value_gbp != null ? gbp(c.value_gbp) : 'No price'}</span></button>`).join('');
+  $('cands').innerHTML = list.map((c, i) => `<button class="cand" data-i="${i}" style="animation-delay:${i * 40}ms">${safeUrl(c.thumb) ? `<img src="${esc(c.thumb)}" alt="" loading="lazy">` : `<span class="noimg">${esc(c.name_local || c.name)}<small>${esc(c.number)}/${esc(c.total || '')}</small></span>`}<b>${esc(c.name)}</b>${c.name_local && c.name_local !== c.name ? `<span>${esc(c.name_local)}</span>` : ''}<span>${esc(c.set_name)} · ${esc(c.number)}${c.total ? '/' + esc(c.total) : ''}</span><span>${esc(c.rarity || '')}</span><span class="pr">${c.value_gbp != null ? gbp(c.value_gbp) : 'No price'}</span></button>`).join('');
 }
 $('cands').addEventListener('click', e => { const b = e.target.closest('.cand'); if (b) showConfirm(cands[+b.dataset.i]); });
 $('srch').addEventListener('submit', async e => {
@@ -494,9 +503,9 @@ function showConfirm(c, existing) {
   const v = existing?.variant || lastRead?.variant || (c.printings?.includes('holofoil') ? 'Holo' : c.printings?.includes('normal') ? 'Non-holo' : 'Holo');
   f.variant.value = [...f.variant.options].some(o => o.value === v) ? v : 'Holo';
   f.condition.value = existing?.condition || 'Near Mint';
-  f.lang.value = existing?.lang || (lastRead?.language === 'Japanese' ? 'Japanese' : 'English');
+  f.lang.value = existing?.lang || c.lang || (lastRead?.language === 'Japanese' ? 'Japanese' : 'English');
   f.value_gbp.value = c.value_gbp != null ? (+c.value_gbp).toFixed(2) : '';
-  f.notes.value = existing?.notes || '';
+  f.notes.value = existing?.notes || (c.name_local && c.name_local !== c.name ? c.name_local : '');
   $('cBox').value = existing ? (existing.box_id || '') : $('scanBox').value;
   $('cSrc').textContent = c.price_source ? `Price: ${c.price_source}. Leave it, or type your own.` : 'No market price found. Type an estimate if you know one.';
   if (f.lang.value === 'Japanese' && !existing) $('cSrc').textContent += ' Prices shown are for the English print; Japanese prices often differ.';
@@ -535,7 +544,7 @@ $('cForm').addEventListener('submit', async e => {
     Object.assign(body, {
       tcg_id: chosen.manual ? null : chosen.tcg_id, official_img: chosen.manual ? null : chosen.img,
       price_source: changedPrice || chosen.manual ? (typed != null ? 'Your estimate' : null) : chosen.price_source,
-      manual_value: !!changedPrice, photo: (keepPhoto && shot) || undefined
+      manual_value: !!changedPrice, photo: (keepPhoto && shot) || (!safeUrl(chosen.img) && fullShot) || undefined
     });
     const r = await api('/api/cards', { method: 'POST', body });
     flyToBinder(safeUrl(chosen.img) || shot);
