@@ -4,6 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { initDb, pool } from './db.js';
+import { readNumber, warmOcr } from './ocr.js';
 import { searchCards, parseQuery, getCard, priceCandidate, identify, rates, marketFor, lookupByNumber } from './pricing.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -62,7 +63,7 @@ app.get('/api/state', wrap(async (req, res) => {
   const fx = await rates();
   res.json({
     owner: isOwner(req),
-    autoId: !!process.env.ANTHROPIC_API_KEY,
+    autoId: autoIdOn(),
     fx: { EURGBP: fx.EURGBP, USDGBP: fx.USDGBP, live: fx.live, date: fx.date || null },
     boxes: b.rows.map(r => ({ ...r, paid: Number(r.paid) })),
     cards: c.rows.map(r => ({ ...r, value_gbp: r.value_gbp == null ? null : Number(r.value_gbp) }))
@@ -129,10 +130,26 @@ function splitDataUrl(s) {
   if (!m) return null;
   return { mime: m[1], b64: m[2] };
 }
+let idOffUntil = 0;
+const autoIdOn = () => !!process.env.ANTHROPIC_API_KEY && Date.now() > idOffUntil;
+app.post('/api/read-number', owner, wrap(async (req, res) => {
+  const img = splitDataUrl(req.body?.image);
+  if (!img) return res.status(400).json({ error: 'Send a JPEG or PNG photo.' });
+  const t0 = Date.now();
+  const found = await Promise.race([
+    readNumber(Buffer.from(img.b64, 'base64'), { whole: !!req.body?.whole }),
+    new Promise(r => setTimeout(() => r('timeout'), 25000))
+  ]);
+  console.log('read-number', found === 'timeout' ? 'timeout' : found ? `${found.number}/${found.total} ${found.codes?.join(',')}` : 'none', Date.now() - t0 + 'ms');
+  if (found === 'timeout') return res.json({ found: null, error: 'Reading took too long. Type the number instead.' });
+  res.json({ found });
+}));
 app.post('/api/identify', owner, wrap(async (req, res) => {
   const img = splitDataUrl(req.body?.image);
   if (!img) return res.status(400).json({ error: 'Send a JPEG or PNG photo.' });
+  if (!autoIdOn()) return res.json({ read: null, error: 'Photo ID is off right now.', results: [] });
   const read = await identify(img.b64, img.mime);
+  if (read.error && /credit/i.test(read.error)) idOffUntil = Date.now() + 30 * 60e3;
   if (read.error) return res.json({ read: null, error: read.error, results: [] });
   if (read.is_card === false) return res.json({ read, error: 'That doesn’t look like a Pokémon card.', results: [] });
   let results = [];
@@ -253,5 +270,5 @@ app.get('*', sendIndex);
 
 const port = process.env.PORT || 3000;
 initDb()
-  .then(() => app.listen(port, () => console.log('My Pulls on :' + port)))
+  .then(() => app.listen(port, () => { console.log('My Pulls on :' + port); warmOcr(); }))
   .catch(e => { console.error('Startup failed:', e); process.exit(1); });

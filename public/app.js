@@ -302,7 +302,7 @@ function grabFrame() {
   let sx = (fr.left - vr.left - ox) / scale, sy = (fr.top - vr.top - oy) / scale, sw = fr.width / scale, sh = fr.height / scale;
   sx -= sw * pad; sy -= sh * pad; sw *= 1 + 2 * pad; sh *= 1 + 2 * pad;
   sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(vw - sx, sw); sh = Math.min(vh - sy, sh);
-  const k = Math.min(1, (mode === 'num' ? 1800 : 1280) / Math.max(sw, sh)), c = document.createElement('canvas');
+  const k = Math.min(1, (mode === 'num' ? 1800 : 2000) / Math.max(sw, sh)), c = document.createElement('canvas');
   c.width = Math.round(sw * k); c.height = Math.round(sh * k);
   c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', mode === 'num' ? .95 : .88);
@@ -316,7 +316,6 @@ function setMode(m) {
   $('mNum').setAttribute('aria-pressed', m === 'num'); $('mCard').setAttribute('aria-pressed', m === 'card');
   $('frame').classList.toggle('num', m === 'num');
   $('hint').textContent = m === 'num' ? 'Fill the box with the card number, e.g. 028/086' : (S.autoId ? 'Line the whole card up inside the frame' : 'Line the card up, then type its number');
-  if (m === 'num') ocrWorker().catch(() => {});
 }
 $('mNum').addEventListener('click', () => { setMode('num'); startCam(); });
 $('mCard').addEventListener('click', () => { setMode('card'); startCam(); });
@@ -377,14 +376,12 @@ function bottomStrip(dataUrl) {
     img.src = dataUrl;
   });
 }
-async function readNumber(dataUrl) {
-  const w = await ocrWorker();
-  for (const inv of [false, true]) {
-    const { data } = await w.recognize(await prep(dataUrl, inv));
-    const f = findNumber(data.text);
-    if (f) return f;
-  }
-  return null;
+async function readNumber(dataUrl, whole) {
+  const r = await Promise.race([
+    api('/api/read-number', { method: 'POST', body: { image: dataUrl, whole: !!whole } }),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('Reading took too long')), 30000))
+  ]);
+  return r.found || null;
 }
 async function startCam() {
   $('still').hidden = true; $('video').hidden = false; setMode(mode);
@@ -421,10 +418,10 @@ async function useShot(dataUrl, fromFile, full) {
   if (navigator.vibrate) navigator.vibrate(30);
   $('viewer').classList.add('reading'); $('hint').textContent = 'Reading the card…';
   let r = null;
-  if (S.autoId) { try { r = await api('/api/identify', { method: 'POST', body: { image: dataUrl } }); } catch (err) { r = { results: [], error: err.message }; } }
+  if (S.autoId) { try { r = await Promise.race([api('/api/identify', { method: 'POST', body: { image: dataUrl } }), new Promise((_, rej) => setTimeout(() => rej(new Error('Photo ID took too long')), 30000))]); } catch (err) { r = { results: [], error: err.message }; } }
   if (!r || !r.results?.length) {
     try {
-      const f = await readNumber(await bottomStrip(dataUrl));
+      const f = await readNumber(dataUrl, true);
       if (f) {
         const res = await lookup(f), label = f.number + (f.total ? '/' + f.total : '');
         $('sq').value = label;
@@ -465,7 +462,7 @@ $('shutter').addEventListener('click', () => {
   const full = mode === 'num' ? grabFull() : null;
   useShot(grabFrame(), false, full);
 });
-$('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; useShot(await fileToJpeg(f, mode === 'num' ? 2400 : 1280)); });
+$('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; useShot(await fileToJpeg(f, 2400)); });
 $('typeIt').addEventListener('click', () => showResults({ results: [] }));
 
 let lastRead = null;

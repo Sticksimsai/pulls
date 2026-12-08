@@ -5,13 +5,18 @@
   "description": "My Pulls: a Pokémon card collection binder with camera scanning, auto-ID and live prices",
   "main": "server.js",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.js",
     "check": "node --check server.js && node --check db.js && node --check pricing.js && node --check public/app.js"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "express": "^4.21.2",
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "sharp": "^0.35.6",
+    "tesseract.js": "^5.1.1"
   }
 }
