@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initDb, pool } from './db.js';
-import { searchCards, parseQuery, getCard, priceCandidate, identify, rates, marketFor } from './pricing.js';
+import { searchCards, parseQuery, getCard, priceCandidate, identify, rates, marketFor, lookupByNumber } from './pricing.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -76,9 +76,28 @@ app.get('/api/photo/:id', wrap(async (req, res) => {
   res.end(rows[0].data);
 }));
 
+async function boxHint(id) {
+  if (!id) return { hint: '', lang: 'en' };
+  const { rows } = await pool.query('SELECT name, contents, lang FROM boxes WHERE id = $1', [id]);
+  const b = rows[0] || {};
+  return { hint: [b.name, b.contents].join(' '), lang: b.lang === 'Japanese' ? 'ja' : 'en' };
+}
 app.get('/api/search', wrap(async (req, res) => {
   const q = parseQuery(req.query.q);
+  const { hint, lang } = await boxHint(req.query.box);
+  if (!q.name && q.number) {
+    let r = await lookupByNumber({ number: q.number, total: q.total, lang, hint });
+    if (!r.length && lang !== 'en') r = await lookupByNumber({ number: q.number, total: q.total, lang: 'en', hint });
+    if (!r.length) r = await searchCards(q).catch(() => []);
+    return res.json({ results: slim(r) });
+  }
   res.json({ results: slim(await searchCards(q)) });
+}));
+app.get('/api/lookup', wrap(async (req, res) => {
+  const { hint, lang } = await boxHint(req.query.box);
+  let r = await lookupByNumber({ number: req.query.number, total: req.query.total, lang, hint });
+  if (!r.length && lang !== 'en') r = await lookupByNumber({ number: req.query.number, total: req.query.total, lang: 'en', hint });
+  res.json({ results: slim(r) });
 }));
 
 function ebayUrl(c, total) {

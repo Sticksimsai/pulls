@@ -220,6 +220,7 @@ If you cannot read a field, use null.`;
   if (!r.ok) {
     const t = await r.text();
     console.error('Anthropic error', r.status, t.slice(0, 300));
+    if (/credit balance/i.test(t)) return { error: 'Photo ID is off: the Anthropic account has no credit. Use Read number instead.' };
     return { error: 'The identify service answered ' + r.status };
   }
   const j = await r.json();
@@ -256,4 +257,36 @@ export async function marketFor(tcgId, variant = '') {
   const data = { cardmarket: cm, cardmarketGBP: toGbp(cm, EURGBP), tcgplayer: tp, tcgplayerGBP: toGbp(tp, USDGBP), links: cand.links, fx: { EURGBP, USDGBP, live, date }, total: cand.total };
   marketCache.set(key, { at: Date.now(), data });
   return data;
+}
+
+/* ---- Identify by collector number: 028/086 → sets with 86 official cards → card 028 ---- */
+const setsCache = {};
+async function dexSets(lang) {
+  const c = setsCache[lang];
+  if (c && Date.now() - c.at < 24 * 3600e3) return c.sets;
+  const sets = (await dexFetch(`/${lang}/sets`)) || [];
+  setsCache[lang] = { at: Date.now(), sets };
+  return sets;
+}
+const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export async function lookupByNumber({ number, total, lang = 'en', hint = '' }) {
+  const n = String(number || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  if (!n) return [];
+  const t = total ? parseInt(total, 10) : null;
+  const sets = await dexSets(lang);
+  const h = norm(hint);
+  const named = s => h && norm(s.name).length > 2 && h.includes(norm(s.name));
+  let pool = t ? sets.filter(s => s.cardCount?.official === t) : sets.filter(named);
+  if (!pool.length && t) pool = sets.filter(named);
+  // sets named in the product (e.g. "Black Bolt" in the Unova box) first, then newest
+  pool = pool.map((s, i) => ({ s, i, score: named(s) ? 1 : 0 })).sort((a, b) => b.score - a.score || b.i - a.i).slice(0, 8).map(x => x.s);
+  const ids = [n.padStart(3, '0'), n];
+  const found = await Promise.all(pool.map(async s => {
+    for (const id of [...new Set(ids)]) {
+      const c = await dexFetch(`/${lang}/cards/${encodeURIComponent(s.id + '-' + id)}`).catch(() => null);
+      if (c) return dexCandidate(c, lang);
+    }
+    return null;
+  }));
+  return found.filter(Boolean);
 }

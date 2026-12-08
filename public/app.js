@@ -277,10 +277,10 @@ function drawJpeg(src, w, h, max = 1280) {
   c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', .85);
 }
-function fileToJpeg(file) {
+function fileToJpeg(file, max = 1280) {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file), img = new Image();
-    img.onload = () => { try { res(drawJpeg(img, img.naturalWidth, img.naturalHeight)); } catch (e) { rej(e); } URL.revokeObjectURL(url); };
+    img.onload = () => { try { res(drawJpeg(img, img.naturalWidth, img.naturalHeight, max)); } catch (e) { rej(e); } URL.revokeObjectURL(url); };
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Could not read that image')); };
     img.src = url;
   });
@@ -291,20 +291,95 @@ function grabFrame() {
   const vw = v.videoWidth, vh = v.videoHeight;
   const scale = Math.max(vr.width / vw, vr.height / vh);
   const ox = (vr.width - vw * scale) / 2, oy = (vr.height - vh * scale) / 2;
-  const pad = 0.06;
+  const pad = mode === 'num' ? 0.02 : 0.06;
   let sx = (fr.left - vr.left - ox) / scale, sy = (fr.top - vr.top - oy) / scale, sw = fr.width / scale, sh = fr.height / scale;
   sx -= sw * pad; sy -= sh * pad; sw *= 1 + 2 * pad; sh *= 1 + 2 * pad;
   sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(vw - sx, sw); sh = Math.min(vh - sy, sh);
-  const k = Math.min(1, 1280 / Math.max(sw, sh)), c = document.createElement('canvas');
+  const k = Math.min(1, (mode === 'num' ? 1800 : 1280) / Math.max(sw, sh)), c = document.createElement('canvas');
   c.width = Math.round(sw * k); c.height = Math.round(sh * k);
   c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', .88);
+  return c.toDataURL('image/jpeg', mode === 'num' ? .95 : .88);
 }
 
 /* ---------------- scanner ---------------- */
-let stream = null, shot = null, chosen = null, editing = null;
+let stream = null, shot = null, chosen = null, editing = null, keepPhoto = true;
+let mode = 'num'; try { mode = localStorage.getItem('mpMode') || 'num'; } catch {}
+function setMode(m) {
+  mode = m; try { localStorage.setItem('mpMode', m); } catch {}
+  $('mNum').setAttribute('aria-pressed', m === 'num'); $('mCard').setAttribute('aria-pressed', m === 'card');
+  $('frame').classList.toggle('num', m === 'num');
+  $('hint').textContent = m === 'num' ? 'Fill the box with the card number, e.g. 028/086' : (S.autoId ? 'Line the whole card up inside the frame' : 'Line the card up, then type its number');
+  if (m === 'num') ocrWorker().catch(() => {});
+}
+$('mNum').addEventListener('click', () => { setMode('num'); startCam(); });
+$('mCard').addEventListener('click', () => { setMode('card'); startCam(); });
+
+/* on-device OCR for the collector number */
+let ocrP = null;
+function ocrWorker() {
+  if (ocrP) return ocrP;
+  ocrP = new Promise((res, rej) => {
+    if (window.Tesseract) return res();
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    sc.onload = res; sc.onerror = () => rej(new Error('Could not load the number reader'));
+    document.head.appendChild(sc);
+  }).then(async () => {
+    const w = await Tesseract.createWorker('eng', 1, { langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int', gzip: true });
+    await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz' });
+    return w;
+  });
+  ocrP.catch(() => { ocrP = null; });
+  return ocrP;
+}
+function prep(dataUrl, invert) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.max(1, Math.min(3, 1400 / img.naturalWidth));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+      const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+      let lo = 255, hi = 0;
+      for (let i = 0; i < p.length; i += 4) { const g = .3 * p[i] + .59 * p[i + 1] + .11 * p[i + 2]; p[i] = g; if (g < lo) lo = g; if (g > hi) hi = g; }
+      const span = Math.max(1, hi - lo);
+      for (let i = 0; i < p.length; i += 4) { let g = (p[i] - lo) / span * 255; g = g > 135 ? 255 : g < 90 ? 0 : g; if (invert) g = 255 - g; p[i] = p[i + 1] = p[i + 2] = g; }
+      x.putImageData(d, 0, 0); res(c);
+    };
+    img.src = dataUrl;
+  });
+}
+function findNumber(text) {
+  const t = String(text).replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/\\/g, '/');
+  const m = [...t.matchAll(/(\d{1,3})\s*\/\s*(\d{2,3})/g)].map(x => ({ number: x[1], total: x[2] }))
+    .filter(x => +x.total >= 20 && +x.number > 0);
+  if (m.length) return m.sort((a, b) => b.total.length - a.total.length)[0];
+  const promo = t.match(/\b(SVP|SWSH|SM|XY|BW|MEP)\s?(\d{2,3})\b/i);
+  return promo ? { number: promo[1].toUpperCase() + promo[2], total: null } : null;
+}
+function bottomStrip(dataUrl) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const h = Math.round(img.naturalHeight * .17), c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = h;
+      c.getContext('2d').drawImage(img, 0, img.naturalHeight - h, img.naturalWidth, h, 0, 0, img.naturalWidth, h);
+      res(c.toDataURL('image/jpeg', .95));
+    };
+    img.src = dataUrl;
+  });
+}
+async function readNumber(dataUrl) {
+  const w = await ocrWorker();
+  for (const inv of [false, true]) {
+    const { data } = await w.recognize(await prep(dataUrl, inv));
+    const f = findNumber(data.text);
+    if (f) return f;
+  }
+  return null;
+}
 async function startCam() {
-  $('still').hidden = true; $('video').hidden = false; $('hint').textContent = 'Line the card up inside the frame';
+  $('still').hidden = true; $('video').hidden = false; setMode(mode);
   if (stream) return;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
@@ -329,24 +404,58 @@ $('scanClose').addEventListener('click', closeScanner);
 $('scanBox').addEventListener('change', () => { try { localStorage.setItem('mpBox', $('scanBox').value); } catch {} });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('scan').hidden) closeScanner(); });
 
-async function useShot(dataUrl) {
+async function useShot(dataUrl, fromFile) {
+  if (mode === 'num') return useNumberShot(dataUrl);
+  keepPhoto = true;
   shot = dataUrl;
   $('still').src = dataUrl; $('still').hidden = false; $('video').hidden = true;
   $('flashS').classList.remove('go'); void $('flashS').offsetWidth; $('flashS').classList.add('go');
   if (navigator.vibrate) navigator.vibrate(30);
-  if (!S.autoId) { showResults({ results: [], error: 'Auto-identify is off. Search for the card below.' }); return; }
   $('viewer').classList.add('reading'); $('hint').textContent = 'Reading the card…';
-  try {
-    const r = await api('/api/identify', { method: 'POST', body: { image: dataUrl } });
-    showResults(r);
-  } catch (err) { showResults({ results: [], error: err.message }); }
+  let r = null;
+  if (S.autoId) { try { r = await api('/api/identify', { method: 'POST', body: { image: dataUrl } }); } catch (err) { r = { results: [], error: err.message }; } }
+  if (!r || !r.results?.length) {
+    try {
+      const f = await readNumber(await bottomStrip(dataUrl));
+      if (f) {
+        const res = await lookup(f), label = f.number + (f.total ? '/' + f.total : '');
+        $('sq').value = label;
+        $('viewer').classList.remove('reading');
+        if (res.length === 1) { showConfirm(res[0]); return; }
+        if (res.length) { showResults({ results: res, readLabel: label }); return; }
+      }
+    } catch {}
+  }
   $('viewer').classList.remove('reading');
+  showResults(r || { results: [], error: 'Couldn’t read this card. Type its number below, e.g. 028/086.' });
+}
+async function lookup(f) {
+  const r = await api(`/api/lookup?number=${encodeURIComponent(f.number)}&total=${encodeURIComponent(f.total || '')}&box=${encodeURIComponent($('scanBox').value)}`);
+  return r.results || [];
+}
+async function useNumberShot(dataUrl) {
+  keepPhoto = false; shot = null;
+  $('still').src = dataUrl; $('still').hidden = false; $('video').hidden = true;
+  $('flashS').classList.remove('go'); void $('flashS').offsetWidth; $('flashS').classList.add('go');
+  if (navigator.vibrate) navigator.vibrate(30);
+  $('viewer').classList.add('reading'); $('hint').textContent = 'Reading the number…';
+  let f = null;
+  try { f = await readNumber(dataUrl); } catch (err) { $('viewer').classList.remove('reading'); showResults({ results: [], error: err.message + '. Type the number below.' }); return; }
+  if (!f) { $('viewer').classList.remove('reading'); showResults({ results: [], error: 'Couldn’t read the number. Get closer so it fills the box, or type it below.' }); $('sq').value = ''; $('sq').setAttribute('inputmode', 'numeric'); return; }
+  const label = f.number + (f.total ? '/' + f.total : '');
+  $('hint').innerHTML = `Read <span class="readnum">${esc(label)}</span>`;
+  let res = [];
+  try { res = await lookup(f); } catch (err) { $('viewer').classList.remove('reading'); showResults({ results: [], error: err.message }); return; }
+  $('viewer').classList.remove('reading');
+  $('sq').value = label;
+  if (res.length === 1) { lastRead = null; showConfirm(res[0]); return; }
+  showResults({ results: res, error: res.length ? null : `Read ${label} but found no card with that number. Check it and search again.`, readLabel: label });
 }
 $('shutter').addEventListener('click', () => {
   if (!stream || !$('video').videoWidth) { $('file').click(); return; }
   useShot(grabFrame());
 });
-$('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (f) useShot(await fileToJpeg(f)); });
+$('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; useShot(await fileToJpeg(f, mode === 'num' ? 2400 : 1280)); });
 $('typeIt').addEventListener('click', () => showResults({ results: [] }));
 
 let lastRead = null;
@@ -354,7 +463,7 @@ function showResults(r) {
   lastRead = r.read || null;
   $('results').hidden = false; $('confirm').hidden = true;
   const rd = r.read;
-  $('readout').innerHTML = r.error ? esc(r.error) : rd ? `Read as <b>${esc(rd.name || '?')}</b>${rd.number ? ` <b>${esc(rd.number)}${rd.total ? '/' + esc(rd.total) : ''}</b>` : ''}${rd.language && rd.language !== 'English' ? ` (${esc(rd.language)})` : ''}. ${r.results.length ? 'Pick the right one:' : 'No match in the card database. Search, or add it by hand.'}` : 'Search for the card by name and number.';
+  $('readout').innerHTML = r.error ? esc(r.error) : r.readLabel ? `Read <b>${esc(r.readLabel)}</b>. A few sets share that size. Pick yours:` : rd ? `Read as <b>${esc(rd.name || '?')}</b>${rd.number ? ` <b>${esc(rd.number)}${rd.total ? '/' + esc(rd.total) : ''}</b>` : ''}${rd.language && rd.language !== 'English' ? ` (${esc(rd.language)})` : ''}. ${r.results.length ? 'Pick the right one:' : 'No match in the card database. Search, or add it by hand.'}` : 'Search for the card by name and number.';
   if (rd) $('sq').value = [rd.name, rd.number && (rd.number + (rd.total ? '/' + rd.total : ''))].filter(Boolean).join(' ');
   renderCands(r.results || []);
   if (!r.results?.length) setTimeout(() => $('sq').focus(), 50);
@@ -368,7 +477,7 @@ $('cands').addEventListener('click', e => { const b = e.target.closest('.cand');
 $('srch').addEventListener('submit', async e => {
   e.preventDefault(); const q = $('sq').value.trim(); if (!q) return;
   $('cands').innerHTML = '<p class="empty">Searching…</p>';
-  try { const r = await api('/api/search?q=' + encodeURIComponent(q)); renderCands(r.results); if (!r.results.length) $('cands').innerHTML = '<p class="empty">Nothing found. Try just the name, or add it by hand.</p>'; }
+  try { const r = await api('/api/search?q=' + encodeURIComponent(q) + '&box=' + encodeURIComponent($('scanBox').value)); renderCands(r.results); if (!r.results.length) $('cands').innerHTML = '<p class="empty">Nothing found. Try just the name, or add it by hand.</p>'; }
   catch (err) { $('cands').innerHTML = `<p class="empty">${esc(err.message)}</p>`; }
 });
 $('manual').addEventListener('click', () => showConfirm({ name: lastRead?.name || $('sq').value.replace(/\d+\s*\/\s*\d+|\b\d+$/, '').trim(), number: lastRead?.number || '', rarity: lastRead?.rarity_guess || '', manual: true }));
@@ -425,7 +534,7 @@ $('cForm').addEventListener('submit', async e => {
     Object.assign(body, {
       tcg_id: chosen.manual ? null : chosen.tcg_id, official_img: chosen.manual ? null : chosen.img,
       price_source: changedPrice || chosen.manual ? (typed != null ? 'Your estimate' : null) : chosen.price_source,
-      manual_value: !!changedPrice, photo: shot || undefined
+      manual_value: !!changedPrice, photo: (keepPhoto && shot) || undefined
     });
     const r = await api('/api/cards', { method: 'POST', body });
     flyToBinder(safeUrl(chosen.img) || shot);

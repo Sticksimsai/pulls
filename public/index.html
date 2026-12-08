@@ -127,11 +127,12 @@
     <button class="icon" id="scanClose" aria-label="Close scanner">×</button>
     <select id="scanBox" aria-label="Pulled from"></select>
   </div>
+  <div class="modes"><div class="seg" role="group" aria-label="Scan mode"><button id="mNum" aria-pressed="true">Read number</button><button id="mCard" aria-pressed="false">Whole card</button></div></div>
   <div class="viewer" id="viewer">
     <video id="video" playsinline muted autoplay></video>
     <img id="still" alt="" hidden>
     <div class="frame" id="frame"><i></i><i></i><i></i><i></i><div class="laser" id="laser"></div></div>
-    <p class="hint" id="hint">Line the card up inside the frame</p>
+    <p class="hint" id="hint">Fill the box with the card number, e.g. 028/086</p>
     <div class="flashS" id="flashS"></div>
   </div>
   <div class="scanBar" id="scanBar">
@@ -142,7 +143,7 @@
   <div class="sheetUp" id="results" hidden>
     <div class="grab"></div>
     <p class="readout" id="readout"></p>
-    <form class="srch" id="srch"><input id="sq" type="search" placeholder="Name and number, e.g. Charizard ex 199/165" aria-label="Search cards"><button class="btn small">Search</button></form>
+    <form class="srch" id="srch"><input id="sq" type="search" placeholder="Card number (028/086) or a name" aria-label="Search cards"><button class="btn small">Search</button></form>
     <div class="cands" id="cands"></div>
     <button class="btn ghost small manual" id="manual">Not listed? Add it by hand</button>
   </div>
