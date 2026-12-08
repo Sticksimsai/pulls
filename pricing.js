@@ -275,7 +275,7 @@ async function setAbbr(lang, id) {
   if (!setInfo[k]) setInfo[k] = dexFetch(`/${lang}/sets/${encodeURIComponent(id)}`).then(d => d?.abbreviation?.official || null).catch(() => null);
   return setInfo[k];
 }
-export async function lookupByNumber({ number, total, lang = 'en', hint = '', codes = [] }) {
+export async function lookupByNumber({ number, total, lang = 'en', hint = '', codes = [], debug = null }) {
   const n = String(number || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
   if (!n) return [];
   const t = total ? parseInt(total, 10) : null;
@@ -294,6 +294,7 @@ export async function lookupByNumber({ number, total, lang = 'en', hint = '', co
     if (hit.length) pool = hit;
   }
   pool = pool.map((s, i) => ({ s, i })).sort((a, b) => b.i - a.i).slice(0, 8).map(x => x.s);
+  if (debug) debug.pool = pool.map(s => s.id), debug.sets = sets.length;
   const ids = [n.padStart(3, '0'), n];
   const found = await Promise.all(pool.map(async s => {
     for (const id of [...new Set(ids)]) {

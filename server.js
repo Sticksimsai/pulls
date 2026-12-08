@@ -96,7 +96,9 @@ app.get('/api/search', wrap(async (req, res) => {
 app.get('/api/lookup', wrap(async (req, res) => {
   const { hint, lang } = await boxHint(req.query.box);
   const codes = String(req.query.codes || '').split(',').filter(Boolean).slice(0, 12);
-  let r = await lookupByNumber({ number: req.query.number, total: req.query.total, lang, hint, codes });
+  const debug = req.query.debug ? { lang, hint } : null;
+  let r = await lookupByNumber({ number: req.query.number, total: req.query.total, lang, hint, codes, debug });
+  if (debug) return res.json({ debug, results: slim(r) });
   if (!r.length && lang !== 'en') r = await lookupByNumber({ number: req.query.number, total: req.query.total, lang: 'en', hint, codes });
   res.json({ results: slim(r) });
 }));
