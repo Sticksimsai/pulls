@@ -45,6 +45,7 @@ app.post('/api/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+const slim = list => list.map(({ raw, ...c }) => c);
 const wrap = fn => (req, res) => fn(req, res).catch(e => {
   console.error(e);
   res.status(500).json({ error: e.message || 'Something went wrong.' });
@@ -77,7 +78,7 @@ app.get('/api/photo/:id', wrap(async (req, res) => {
 
 app.get('/api/search', wrap(async (req, res) => {
   const q = parseQuery(req.query.q);
-  res.json({ results: await searchCards(q) });
+  res.json({ results: slim(await searchCards(q)) });
 }));
 
 /* ---------- scan: photo → read card → candidates ---------- */
@@ -101,7 +102,7 @@ app.post('/api/identify', owner, wrap(async (req, res) => {
     results = results.concat(en);
   }
   catch (e) { if (!results.length) return res.json({ read, error: e.message, results: [] }); }
-  res.json({ read, results });
+  res.json({ read, results: slim(results) });
 }));
 
 /* ---------- cards ---------- */
