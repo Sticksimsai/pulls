@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initDb, pool } from './db.js';
-import { searchCards, parseQuery, getCard, priceCandidate, identify, rates } from './pricing.js';
+import { searchCards, parseQuery, getCard, priceCandidate, identify, rates, marketFor } from './pricing.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -79,6 +79,23 @@ app.get('/api/photo/:id', wrap(async (req, res) => {
 app.get('/api/search', wrap(async (req, res) => {
   const q = parseQuery(req.query.q);
   res.json({ results: slim(await searchCards(q)) });
+}));
+
+function ebayUrl(c, total) {
+  const q = [c.name, c.number && (c.number + (total ? '/' + total : '')), c.lang === 'Japanese' ? 'Japanese' : c.set_name].filter(Boolean).join(' ');
+  return 'https://www.ebay.co.uk/sch/i.html?_nkw=' + encodeURIComponent(q) + '&_sacat=183454&LH_Sold=1&LH_Complete=1&_sop=13';
+}
+app.get('/api/cards/:id/market', wrap(async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM cards WHERE id = $1', [parseInt(req.params.id, 10)]);
+  const c = rows[0];
+  if (!c) return res.status(404).json({ error: 'No such card.' });
+  let m = null, error = null;
+  if (c.tcg_id) { try { m = await marketFor(c.tcg_id, c.variant || ''); } catch (e) { error = 'Couldn’t reach the price data right now.'; } }
+  res.json({ ...(m || {}), error, ebay: ebayUrl(c, m?.total) });
+}));
+
+app.get('/api/market/:tcgId', wrap(async (req, res) => {
+  res.json(await marketFor(String(req.params.tcgId).slice(0, 80), String(req.query.variant || '').slice(0, 30)));
 }));
 
 /* ---------- scan: photo → read card → candidates ---------- */

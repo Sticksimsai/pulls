@@ -188,24 +188,52 @@ function openCard(id) {
   $('dSet').textContent = [c.set_name, c.number && '#' + c.number].filter(Boolean).join(' · ');
   $('dVal').textContent = gbp(c.value_gbp);
   $('dSrc').textContent = c.price_source ? `${c.price_source}${c.checked_at ? ', checked ' + dt(c.checked_at) : ''}` : 'No market price yet';
-  const d = c.price_detail || {}, fx = d.fx || S.fx || {};
-  const cells = [];
-  if (d.cardmarket) {
-    const cm = d.cardmarket, g = v => v != null ? `€${(+v).toFixed(2)} <span>≈ ${gbp(v * fx.EURGBP)}</span>` : '—';
-    cells.push(['Cardmarket trend', g(cm.trendEUR)], ['Cardmarket 30-day', g(cm.avg30EUR)], ['Cardmarket low', g(cm.lowEUR)]);
-  }
-  if (d.tcgplayer) {
-    const tp = d.tcgplayer, g = v => v != null ? `$${(+v).toFixed(2)} <span>≈ ${gbp(v * fx.USDGBP)}</span>` : '—';
-    cells.push(['TCGplayer market', g(tp.marketUSD)], ['TCGplayer low', g(tp.lowUSD)]);
-  }
-  $('dPrices').innerHTML = cells.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  loadSold(c);
   const box = S.boxes.find(b => b.id === c.box_id);
   const rows = [['Pulled from', box && box.name], ['Rarity', c.rarity], ['Variant', c.variant], ['Condition', c.condition], ['Language', c.lang], ['Added', dt(c.created_at)]].filter(x => x[1]);
   $('dList').innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   $('dNote').textContent = c.notes || '';
-  const L = c.links || {};
-  $('dLinks').innerHTML = [['Cardmarket', L.cardmarket], ['TCGplayer', L.tcgplayer]].filter(x => safeUrl(x[1])).map(([k, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">See on ${k} ↗</a>`).join('');
   $('dlg').showModal();
+}
+/* last sold: fetched live each time a card opens */
+const ago = d => { if (!d) return ''; const days = Math.floor((Date.now() - new Date(String(d).replace(/\//g, '-'))) / 86400e3); return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 60 ? days + ' days ago' : Math.round(days / 30) + ' months ago'; };
+let soldReq = 0;
+async function loadSold(c) {
+  const el = $('dSold'), my = ++soldReq;
+  el.innerHTML = '<div class="soldHead"><span>Last sold</span></div><div class="skel"></div><div class="skel s2"></div>';
+  let m;
+  try { m = await api(`/api/cards/${c.id}/market`); } catch (err) { m = { error: err.message }; }
+  if (my !== soldReq) return;
+  const cm = m.cardmarket, cg = m.cardmarketGBP || {}, tp = m.tcgplayer, tg = m.tcgplayerGBP || {};
+  const eur = v => v != null ? `€${(+v).toFixed(2)}` : '';
+  const usd = v => v != null ? `$${(+v).toFixed(2)}` : '';
+  const last = cg.avg1 ?? cg.avg7 ?? tg.market;
+  const lastLbl = cg.avg1 != null ? 'Average Cardmarket sale, last day' : cg.avg7 != null ? 'Average Cardmarket sale, last 7 days' : tg.market != null ? 'TCGplayer market, from recent sales' : '';
+  const lastOrig = cg.avg1 != null ? eur(cm.avg1) : cg.avg7 != null ? eur(cm.avg7) : tg.market != null ? usd(tp.market) : '';
+  let move = '';
+  if (cg.avg1 != null && cg.avg30 != null && cg.avg30 > 0) {
+    const pct = (cg.avg1 - cg.avg30) / cg.avg30 * 100;
+    move = `<span class="move ${pct >= 0 ? 'up' : 'down'}">${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct).toFixed(0)}% vs 30-day average</span>`;
+  }
+  const rowsS = [
+    ['Last 7 days avg', cg.avg7, eur(cm?.avg7)], ['Last 30 days avg', cg.avg30, eur(cm?.avg30)],
+    ['Cardmarket trend', cg.trend, eur(cm?.trend)], ['Cheapest listed now', cg.low, eur(cm?.low)],
+    ['TCGplayer market', tg.market, usd(tp?.market)], ['TCGplayer lowest', tg.low, usd(tp?.low)]
+  ].filter(r => r[1] != null);
+  const upd = [cm?.updated && `Cardmarket updated ${ago(cm.updated)}`, tp?.updated && `TCGplayer updated ${ago(tp.updated)}`].filter(Boolean).join(' · ');
+  const links = [['Recent eBay UK sales', m.ebay], ['Cardmarket', m.links?.cardmarket], ['TCGplayer', m.links?.tcgplayer]].filter(x => safeUrl(x[1]));
+  el.innerHTML = `<div class="soldHead"><span>Last sold</span>${move}</div>
+    ${last != null ? `<div class="soldBig"><b>${gbp(last)}</b><span>${esc(lastLbl)}${lastOrig ? ' · ' + lastOrig : ''}</span></div>`
+      : `<p class="sub">${esc(m.error || (c.tcg_id ? 'No recent sales recorded for this card yet.' : 'This card was added by hand, so there’s no sales feed. Check eBay below.'))}</p>`}
+    ${rowsS.length ? `<div class="prices">${rowsS.map(([k, g, o]) => `<div><span>${k}</span><b>${gbp(g)}</b><i>${o}</i></div>`).join('')}</div>` : ''}
+    ${upd ? `<p class="upd">${esc(upd)}</p>` : ''}
+    <div class="dlinks">${links.map(([k, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${k} ↗</a>`).join('')}</div>`;
+  if (last != null && c.value_gbp != null && Math.abs(last - c.value_gbp) / Math.max(1, c.value_gbp) > 0.1 && S.owner) {
+    el.insertAdjacentHTML('beforeend', `<button class="btn small ghost" id="useSold">Set value to ${gbp(last)}</button>`);
+    $('useSold').addEventListener('click', async () => {
+      try { await api('/api/cards/' + c.id, { method: 'PATCH', body: { value_gbp: last, price_source: lastLbl } }); toast('Value updated'); await load(); openCard(c.id); } catch (err) { toast(err.message); }
+    });
+  }
 }
 $('flip').addEventListener('click', () => $('flip').classList.toggle('flipped'));
 $('flip').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('flip').classList.toggle('flipped'); } });

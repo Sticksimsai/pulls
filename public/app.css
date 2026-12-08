@@ -231,6 +231,17 @@ dialog.small h2{font-size:26px;margin-bottom:8px}
 .dl .info{padding:26px 24px 22px}
 .dl h2{font-size:clamp(26px,3.4vw,34px);padding-right:40px}
 .v{display:inline-block;margin:16px 0 6px;background:var(--stock);color:var(--red);font:900 34px/1 Archivo,sans-serif;font-stretch:110%;padding:8px 12px 7px;border-radius:5px;transform:rotate(-2deg);white-space:nowrap}
+.sold{margin-top:16px;background:#17181a;border-radius:10px;padding:14px;animation:dlg .4s ease-out}
+.soldHead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;font-size:13px;font-weight:700;color:var(--mute);margin-bottom:8px}
+.move{font-weight:700}
+.soldBig b{display:block;font:900 30px/1.05 Archivo,sans-serif;font-stretch:110%;white-space:nowrap}
+.soldBig span{font-size:13px;color:var(--mute)}
+.sold .prices i{display:block;font-style:normal;font-size:12px;color:var(--mute)}
+.upd{font-size:12px;color:var(--mute);margin:10px 0 0}
+.sold .btn{margin-top:10px}
+.skel{height:34px;border-radius:6px;background:linear-gradient(90deg,#222427 0%,#2c2e31 50%,#222427 100%);background-size:200% 100%;animation:shimmer 1.2s linear infinite;margin-bottom:8px}
+.skel.s2{height:54px}
+@keyframes shimmer{to{background-position:-200% 0}}
 .prices{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:14px 0 0}
 .prices div{background:var(--pvc);border-radius:8px;padding:10px}
 .prices span{display:block;font-size:12px;color:var(--mute)}

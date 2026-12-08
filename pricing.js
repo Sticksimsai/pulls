@@ -228,3 +228,32 @@ If you cannot read a field, use null.`;
   if (!m) return { error: 'Could not read the card from that photo.' };
   try { return JSON.parse(m[0]); } catch { return { error: 'Could not read the card from that photo.' }; }
 }
+
+/* ---- Recent sales for one card: Cardmarket daily / 7-day / 30-day sale averages and TCGplayer market ---- */
+const marketCache = new Map();
+export async function marketFor(tcgId, variant = '') {
+  const key = tcgId + '|' + variant;
+  const hit = marketCache.get(key);
+  if (hit && Date.now() - hit.at < 3 * 3600e3) return hit.data;
+  const cand = await getCard(tcgId);
+  const { EURGBP, USDGBP, live, date } = await rates();
+  const v = variant.toLowerCase(), reverse = v.includes('reverse');
+  let cm = null, tp = null;
+  if (cand.raw?.tcgdex) {
+    const c = cand.raw.tcgdex, m = c.pricing?.cardmarket, t = c.pricing?.tcgplayer || {};
+    const g = k => { const x = reverse && m?.[k + '-holo'] > 0 ? m[k + '-holo'] : m?.[k]; return x > 0 ? x : null; };
+    if (m) cm = { avg1: g('avg1'), avg7: g('avg7'), avg30: g('avg30'), trend: g('trend'), low: g('low'), updated: m.updated };
+    const row = reverse ? (t['reverse-holofoil'] || t.reverseHolofoil || t.reverse) : (t.holofoil || t.holo || t.normal || t['1st-edition-holofoil']);
+    if (row) tp = { market: row.marketPrice ?? null, low: row.lowPrice ?? null, mid: row.midPrice ?? null, updated: t.updated };
+  } else {
+    const m = cand.raw?.cardmarket?.prices, t = cand.raw?.tcgplayer?.prices || {};
+    const p = (a, b) => { const x = reverse ? m?.[b] : m?.[a]; return x > 0 ? x : null; };
+    if (m) cm = { avg1: p('avg1', 'reverseHoloAvg1'), avg7: p('avg7', 'reverseHoloAvg7'), avg30: p('avg30', 'reverseHoloAvg30'), trend: p('trendPrice', 'reverseHoloTrend'), low: p('lowPrice', 'reverseHoloLow'), updated: cand.raw.cardmarket.updatedAt };
+    const k = reverse ? 'reverseHolofoil' : (['holofoil', 'normal', '1stEditionHolofoil', 'unlimitedHolofoil'].find(x => t[x]) || Object.keys(t)[0]);
+    if (k && t[k]) tp = { market: t[k].market ?? null, low: t[k].low ?? null, mid: t[k].mid ?? null, updated: cand.raw.tcgplayer.updatedAt };
+  }
+  const toGbp = (o, rate) => o && Object.fromEntries(Object.entries(o).map(([k, x]) => [k, typeof x === 'number' ? Math.round(x * rate * 100) / 100 : x]));
+  const data = { cardmarket: cm, cardmarketGBP: toGbp(cm, EURGBP), tcgplayer: tp, tcgplayerGBP: toGbp(tp, USDGBP), links: cand.links, fx: { EURGBP, USDGBP, live, date }, total: cand.total };
+  marketCache.set(key, { at: Date.now(), data });
+  return data;
+}
