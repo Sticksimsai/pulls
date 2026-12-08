@@ -154,17 +154,19 @@ export async function priceFor(card, variant = '') {
   const detail = { fx: { EURGBP: +EURGBP.toFixed(4), USDGBP: +USDGBP.toFixed(4), live, date } };
   let gbp = null, source = null;
 
-  const cmTrend = reverse ? (cm.reverseHoloTrend ?? cm.reverseHoloAvg30) : (cm.trendPrice ?? cm.avg30 ?? cm.averageSellPrice);
-  if (cmTrend) {
-    detail.cardmarket = { trendEUR: cmTrend, avg30EUR: reverse ? cm.reverseHoloAvg30 : cm.avg30, lowEUR: reverse ? cm.reverseHoloLow : cm.lowPrice, updated: card.cardmarket.updatedAt };
-    gbp = cmTrend * EURGBP; source = 'Cardmarket trend';
-  }
-  const key = reverse ? 'reverseHolofoil' : (Object.keys(tp).find(k => k !== 'reverseHolofoil') || Object.keys(tp)[0]);
+  const cmTrend = reverse ? (cm.reverseHoloTrend || cm.reverseHoloAvg30) : (cm.trendPrice || cm.avg30 || cm.averageSellPrice);
+  const key = reverse ? 'reverseHolofoil' : (['holofoil', 'normal', '1stEditionHolofoil', 'unlimitedHolofoil'].find(k => tp[k]) || Object.keys(tp).find(k => k !== 'reverseHolofoil'));
   const tpRow = key && tp[key];
-  if (tpRow?.market || tpRow?.mid) {
-    detail.tcgplayer = { marketUSD: tpRow.market ?? null, lowUSD: tpRow.low ?? null, midUSD: tpRow.mid ?? null, printing: key, updated: card.tcgplayer.updatedAt };
-    if (gbp == null) { gbp = (tpRow.market ?? tpRow.mid) * USDGBP; source = 'TCGplayer market'; }
-  }
+  const cmGbp = cmTrend ? cmTrend * EURGBP : null, tpGbp = (tpRow?.market || tpRow?.mid) ? (tpRow.market || tpRow.mid) * USDGBP : null;
+  if (cmTrend) detail.cardmarket = { trendEUR: cmTrend, avg30EUR: (reverse ? cm.reverseHoloAvg30 : cm.avg30) || null, lowEUR: (reverse ? cm.reverseHoloLow : cm.lowPrice) || null, updated: card.cardmarket.updatedAt };
+  if (tpGbp != null) detail.tcgplayer = { marketUSD: tpRow.market ?? null, lowUSD: tpRow.low ?? null, midUSD: tpRow.mid ?? null, printing: key, updated: card.tcgplayer.updatedAt };
+  // Use whichever market was updated most recently (pokemontcg.io's Cardmarket feed can lag by months).
+  const age = d => d ? (Date.now() - new Date(String(d).replace(/\//g, '-'))) / 86400e3 : Infinity;
+  const cmAge = age(card.cardmarket?.updatedAt), tpAge = age(card.tcgplayer?.updatedAt);
+  if (cmGbp != null && (tpGbp == null || cmAge <= tpAge + 7)) { gbp = cmGbp; source = 'Cardmarket trend'; }
+  else if (tpGbp != null) { gbp = tpGbp; source = 'TCGplayer market'; }
+  const used = source === 'Cardmarket trend' ? cmAge : tpAge;
+  if (gbp != null && used > 60) source += ` (data from ${Math.round(used / 30)} months ago)`;
   return { gbp: gbp == null ? null : Math.round(gbp * 100) / 100, source, detail };
 }
 
