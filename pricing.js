@@ -38,10 +38,18 @@ async function tcgFetch(path) {
 /* ---- TCGdex: free, multilingual; used when pokemontcg.io is down or has no match ---- */
 const DEX = 'https://api.tcgdex.net/v2';
 async function dexFetch(path) {
-  const r = await fetch(DEX + path, { signal: AbortSignal.timeout(15000) });
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error('TCGdex answered ' + r.status);
-  return r.json();
+  let last;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(DEX + path, { signal: AbortSignal.timeout(15000) });
+      if (r.status === 404) return null;
+      if (r.ok) return r.json();
+      last = new Error('TCGdex answered ' + r.status);
+      if (r.status < 500 && r.status !== 429) break;
+    } catch (e) { last = e; }
+    await sleep(500 * (i + 1));
+  }
+  throw last;
 }
 async function dexSearch({ name, number }, lang = 'en') {
   if (!name && !number) return [];
@@ -265,7 +273,7 @@ async function dexSets(lang) {
   const c = setsCache[lang];
   if (c && Date.now() - c.at < 24 * 3600e3) return c.sets;
   const sets = (await dexFetch(`/${lang}/sets`)) || [];
-  setsCache[lang] = { at: Date.now(), sets };
+  if (sets.length) setsCache[lang] = { at: Date.now(), sets };
   return sets;
 }
 const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
