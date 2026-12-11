@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { initDb, pool } from './db.js';
 import { readNumber, warmOcr } from './ocr.js';
-import { searchCards, parseQuery, getCard, priceCandidate, identify, rates, marketFor, lookupByNumber } from './pricing.js';
+import { searchCards, parseQuery, getCard, priceCandidate, identify, rates, marketFor, lookupByNumber, chaseFor } from './pricing.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -272,6 +272,19 @@ app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '
 app.get('*', sendIndex);
 
 const port = process.env.PORT || 3000;
+/* ---------- what each box can give ---------- */
+const BOX_SETS = { 'delta-reign': [['en', 'me06']], 'unova-heavy-hitters': [['en', 'sv10.5b'], ['en', 'sv10.5w']], '30th-celebration-jp': [['ja', 'M6a']], 'sv151-pack': [['en', 'sv03.5']] };
+async function chaseAll() {
+  const out = {};
+  for (const [box, sets] of Object.entries(BOX_SETS)) {
+    const lists = [];
+    for (const [lang, id] of sets) { try { lists.push(...await chaseFor(lang, id, 12)); } catch (e) { console.warn('chase', id, e.message); } }
+    out[box] = lists.sort((a, b) => b.best - a.best).slice(0, 12);
+  }
+  return out;
+}
+app.get('/api/chase', wrap(async (req, res) => { res.json(await chaseAll()); }));
+
 /* ---------- one-off data fixes (each runs once) ---------- */
 const BOX_FOR_SET = [[/delta reign/i, 'delta-reign'], [/30th/i, '30th-celebration-jp'], [/^151$/i, 'sv151-pack'], [/black bolt|white flare/i, 'unova-heavy-hitters']];
 // US TCGplayer market for the Japanese M6a cards, from a price guide updated 7 Dec 2026.
@@ -320,5 +333,5 @@ async function fixes() {
 
 initDb()
   .then(() => fixes().catch(e => console.warn('fixes failed', e.message)))
-  .then(() => app.listen(port, () => { console.log('My Pulls on :' + port); warmOcr(); }))
+  .then(() => app.listen(port, () => { console.log('My Pulls on :' + port); warmOcr(); chaseAll().then(() => console.log('chase lists ready')).catch(e => console.warn('chase warm', e.message)); }))
   .catch(e => { console.error('Startup failed:', e); process.exit(1); });

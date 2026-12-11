@@ -77,6 +77,24 @@ $('gPiles').addEventListener('change', e => {
   renderGrading();
 });
 
+let CH = null;
+async function loadChase() {
+  try { CH = await api('/api/chase'); } catch (e) { $('chase').innerHTML = `<p class="glead">Couldn’t load the chase lists: ${esc(e.message)}</p>`; return; }
+  renderChase();
+}
+function renderChase() {
+  if (!CH || !S) return;
+  const have = new Set(S.cards.map(c => c.tcg_id));
+  $('chase').innerHTML = S.boxes.map(b => {
+    const list = CH[b.id] || []; if (!list.length) return '';
+    return `<div class="cbox"><h4>${esc(b.name)}</h4><div class="crow">${list.map(c => {
+      const got = have.has(c.tcg_id), img = safeUrl(c.img);
+      return `<figure class="cc${got ? ' got' : ''}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="ph"><span>${esc(c.name)}</span><small>${esc(c.name_local && c.name_local !== c.name ? c.name_local : '')} #${esc(c.number)}</small></span>`}
+        ${got ? '<span class="gotb">✓ Pulled</span>' : ''}<figcaption><b>${esc(c.name)}</b><span>#${esc(c.number)}/${esc(c.total)} · ${esc(c.rarity || '')}</span><span class="cv">${c.gbp != null ? gbp(c.gbp) : ''}${c.usd ? ` · $${(+c.usd).toFixed(2)} US` : ''}</span></figcaption></figure>`;
+    }).join('')}</div></div>`;
+  }).join('') || '<p class="glead">No chase data yet.</p>';
+}
+
 /* ---------------- intro ---------------- */
 const stage = $('stage'), pack = $('pack'), intro = $('top'); let T = [];
 function deal() {
@@ -610,9 +628,9 @@ async function load() {
   $('lockTxt').textContent = S.owner ? 'Sign out' : 'Sign in';
   $('fxNote').textContent = S.fx ? `Rates: €1 = £${(+S.fx.EURGBP).toFixed(3)}, $1 = £${(+S.fx.USDGBP).toFixed(3)}${S.fx.live ? '' : ' (fallback rates)'}.` : '';
   $('showPhoto').setAttribute('aria-pressed', view === 'photo'); $('showArt').setAttribute('aria-pressed', view === 'art');
-  renderReport(); renderGrading(); renderBoxes(); renderBinder();
+  renderReport(); renderGrading(); renderBoxes(); renderBinder(); if (CH) renderChase();
 }
 let started = false;
-load().then(() => { if (!started) { started = true; play(); } });
+load().then(() => { if (!started) { started = true; play(); loadChase(); } });
 setTimeout(() => { if (!started) { started = true; play(); } }, 3500);
 }

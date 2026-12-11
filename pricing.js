@@ -327,3 +327,33 @@ export async function lookupByNumber({ number, total, lang = 'en', hint = '', co
   }));
   return found.filter(Boolean);
 }
+
+/* ---------- chase cards: the most valuable secret rares a set can give ---------- */
+const chaseCache = new Map();
+async function pool6(items, fn, n = 5) {
+  const out = []; let i = 0;
+  await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; try { out[k] = await fn(items[k]); } catch { out[k] = null; } } }));
+  return out;
+}
+export async function chaseFor(lang, setId, limit = 12) {
+  const key = `${lang}:${setId}`, hit = chaseCache.get(key);
+  if (hit && Date.now() - hit.at < 24 * 3600e3) return hit.list;
+  const set = await dexFetch(`/${lang}/sets/${encodeURIComponent(setId)}`);
+  if (!set) return [];
+  const official = set.cardCount?.official || 0;
+  const briefs = (set.cards || []).filter(c => parseInt(c.localId, 10) > official);
+  const { USDGBP } = await rates();
+  const full = await pool6(briefs, async b => {
+    const c = await dexFetch(`/${lang}/cards/${encodeURIComponent(b.id)}`);
+    if (!c) return null;
+    const cand = await dexCandidate(c, lang);
+    const tp = c.pricing?.tcgplayer || {}; const row = tp.holofoil || tp.holo || tp.normal;
+    const usd = row?.marketPrice ?? row?.midPrice ?? null;
+    const best = Math.max(cand.value_gbp || 0, usd ? usd * USDGBP : 0);
+    return { tcg_id: cand.tcg_id, name: cand.name, name_local: cand.name_local, number: cand.number, total: official, rarity: cand.rarity,
+      set_name: cand.set_name, img: cand.img, gbp: cand.value_gbp, usd, best: Math.round(best * 100) / 100 };
+  });
+  const list = full.filter(x => x && x.best > 0).sort((a, b) => b.best - a.best).slice(0, limit);
+  if (list.length) chaseCache.set(key, { at: Date.now(), list });
+  return list;
+}
