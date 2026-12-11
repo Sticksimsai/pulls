@@ -264,3 +264,25 @@ dialog.small h2{font-size:26px;margin-bottom:8px}
 
 .toast{position:fixed;left:50%;bottom:calc(96px + var(--safe));z-index:70;transform:translate(-50%,20px);opacity:0;background:var(--stock);color:#161718;font-weight:700;padding:12px 18px;border-radius:8px;box-shadow:0 10px 24px rgba(0,0,0,.5);transition:opacity .25s,transform .25s;pointer-events:none;max-width:90vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* grading pile */
+.grading .head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.gcount{color:var(--mute);font-weight:700}
+.glead{color:var(--mute);max-width:70ch;margin:6px 0 24px}
+.pile{margin:0 0 30px}
+.pile h3{font-size:20px;margin:0 0 12px;display:flex;flex-direction:column;gap:2px;padding-left:12px;border-left:4px solid var(--mute)}
+.pile h3 small{font-size:14px;font-weight:400;color:var(--mute)}
+.pile.grade h3{border-color:var(--green)}.pile.maybe h3{border-color:#e0b02c}.pile.hold h3{border-color:#5b8ee0}.pile.skip h3{border-color:var(--red)}
+.gcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
+.gcard{display:grid;grid-template-columns:120px 1fr;gap:14px;background:var(--felt);border:1px solid var(--line);border-radius:10px;padding:12px;transition:opacity .2s,border-color .2s}
+.gcard.on{opacity:.45;border-color:var(--green)}
+.gface{padding:0;border:0;background:none;cursor:pointer;aspect-ratio:63/88;border-radius:6px;overflow:hidden;display:block;width:120px}
+.gface img{width:100%;height:100%;object-fit:cover;display:block}
+.gface .ph{height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:8px;background:var(--pvc);border:1px dashed #3a3c40;border-radius:6px;font-weight:700;font-size:14px;line-height:1.2}
+.gface .ph small{color:var(--mute);font-weight:400;margin-top:6px}
+.gtxt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.gtxt b{font-size:17px}.gtxt span{color:var(--mute);font-size:13.5px}
+.gtxt p{margin:6px 0 8px;font-size:14px;line-height:1.4}
+.tick{margin-top:auto;display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:14px;cursor:pointer}
+.tick input{width:20px;height:20px;accent-color:var(--green)}
+@media (max-width:420px){.gcard{grid-template-columns:96px 1fr}.gface{width:96px}}

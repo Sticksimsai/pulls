@@ -31,6 +31,52 @@ function face(c, pref) {
   return u ? `<img src="${esc(u)}" alt="" loading="lazy">` : `<span class="ph"><span>${esc(c.name || 'Unknown card')}</span><small>${esc([c.set_name, c.number].filter(Boolean).join(' · '))}</small></span>`;
 }
 
+/* ---------------- grading pile ---------------- */
+const PILES = [
+  { key: 'grade', title: 'Grade these', sub: 'Worth sending if they look flawless.', cards: {
+    'sv10.5w-151': 'PSA 10 about $330. About 1 in 5 graded copies gets a 10.',
+    'sv10.5b-110': 'PSA 10 about $305.',
+    'M6a-132': 'PSA 9 about $53, PSA 10 $141–194. Even a 9 is worth more than raw.',
+    'sv10.5b-158': 'About 63% of graded copies get a 10 (PSA 10 $73–90), so it’s a safe bet.' } },
+  { key: 'maybe', title: 'Maybe', sub: 'Only if they look perfect.', cards: {
+    'me06-111': 'PSA 10 $50–81. Only pays off as a 10.',
+    'me06-108': 'PSA 10 about $52, no gem-rate data yet. A gamble.' } },
+  { key: 'hold', title: 'Keep safe, check again later', sub: 'Too new to judge. Sleeve them and look again in a couple of months.', cards: {
+    'M6a-134': 'Your most valuable raw card (about $27). No PSA 10 sales yet.',
+    'me06-105': 'No graded sales yet.',
+    'me06-116': 'No graded sales yet.',
+    'me06-131': 'No graded sales yet.' } },
+  { key: 'skip', title: 'Don’t grade', sub: 'Sleeve it, but grading would lose money.', cards: {
+    'sv10.5b-149': 'Only about 11% get a PSA 10.' } }
+];
+const gKey = c => (c.tcg_id || '').replace(/^tcgdex:\w+:/, '');
+let aside = {}; try { aside = JSON.parse(localStorage.getItem('mpAside') || '{}'); } catch {}
+function renderGrading() {
+  let n = 0, done = 0;
+  $('gPiles').innerHTML = PILES.map(p => {
+    const list = S.cards.filter(c => p.cards[gKey(c)]).sort((a, b) => (b.value_gbp || 0) - (a.value_gbp || 0));
+    if (!list.length) return '';
+    return `<div class="pile ${p.key}"><h3>${esc(p.title)}<small>${esc(p.sub)}</small></h3><div class="gcards">${list.map(c => {
+      n++; const on = !!aside[c.id]; if (on) done++;
+      return `<article class="gcard${on ? ' on' : ''}" data-id="${c.id}">
+        <button class="gface" aria-label="Open ${esc(c.name)}">${face(c, 'art')}</button>
+        <div class="gtxt"><b>${esc(c.name)}</b><span>${esc([c.set_name, c.number && '#' + c.number, c.lang === 'Japanese' ? 'Japanese' : ''].filter(Boolean).join(' · '))}</span>
+        <span>${esc(c.rarity || '')} · raw ${gbp(c.value_gbp)}</span><p>${esc(p.cards[gKey(c)])}</p>
+        <label class="tick"><input type="checkbox" ${on ? 'checked' : ''}> Set aside</label></div></article>`;
+    }).join('')}</div></div>`;
+  }).join('');
+  $('gCount').textContent = n ? `${done} of ${n} set aside` : '';
+}
+$('gPiles').addEventListener('click', e => {
+  const card = e.target.closest('.gcard'); if (!card) return;
+  if (e.target.closest('.gface')) return openCard(+card.dataset.id);
+});
+$('gPiles').addEventListener('change', e => {
+  const card = e.target.closest('.gcard'); if (!card) return;
+  aside[card.dataset.id] = e.target.checked; try { localStorage.setItem('mpAside', JSON.stringify(aside)); } catch {}
+  renderGrading();
+});
+
 /* ---------------- intro ---------------- */
 const stage = $('stage'), pack = $('pack'), intro = $('top'); let T = [];
 function deal() {
@@ -564,7 +610,7 @@ async function load() {
   $('lockTxt').textContent = S.owner ? 'Sign out' : 'Sign in';
   $('fxNote').textContent = S.fx ? `Rates: €1 = £${(+S.fx.EURGBP).toFixed(3)}, $1 = £${(+S.fx.USDGBP).toFixed(3)}${S.fx.live ? '' : ' (fallback rates)'}.` : '';
   $('showPhoto').setAttribute('aria-pressed', view === 'photo'); $('showArt').setAttribute('aria-pressed', view === 'art');
-  renderReport(); renderBoxes(); renderBinder();
+  renderReport(); renderGrading(); renderBoxes(); renderBinder();
 }
 let started = false;
 load().then(() => { if (!started) { started = true; play(); } });
