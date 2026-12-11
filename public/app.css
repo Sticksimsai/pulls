@@ -278,8 +278,8 @@ dialog.small h2{font-size:26px;margin-bottom:8px}
 .gcard.on{opacity:.45;border-color:var(--green)}
 .gface{padding:0;border:0;background:none;cursor:pointer;aspect-ratio:63/88;border-radius:6px;overflow:hidden;display:block;width:120px}
 .gface img{width:100%;height:100%;object-fit:cover;display:block}
-.gface .ph{height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:8px;background:var(--pvc);border:1px dashed #3a3c40;border-radius:6px;font-weight:700;font-size:14px;line-height:1.2}
-.gface .ph small{color:var(--mute);font-weight:400;margin-top:6px}
+.gface .ph{position:static;inset:auto;height:100%;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:8px;background:var(--stock);color:#161718;border:3px solid #161718;border-radius:6px;font-size:15px;line-height:1.2}
+.gface .ph small{color:#55524c;margin-top:6px;font-size:12px}
 .gtxt{display:flex;flex-direction:column;gap:2px;min-width:0}
 .gtxt b{font-size:17px}.gtxt span{color:var(--mute);font-size:13.5px}
 .gtxt p{margin:6px 0 8px;font-size:14px;line-height:1.4}
