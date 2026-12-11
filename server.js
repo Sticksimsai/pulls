@@ -268,6 +268,7 @@ const INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf
   .replace('/app.js"', `/app.js?v=${VER}"`).replace('/app.css"', `/app.css?v=${VER}"`);
 const sendIndex = (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.type('html').send(INDEX); };
 app.get(['/', '/index.html'], sendIndex);
+app.get('/api/chase', wrap(async (req, res) => { res.json(await chaseAll()); }));
 app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '1y', setHeaders: (res, p) => { if (!/\.(js|css)$/.test(p)) res.setHeader('Cache-Control', 'public, max-age=3600'); } }));
 app.get('*', sendIndex);
 
@@ -283,7 +284,6 @@ async function chaseAll() {
   }
   return out;
 }
-app.get('/api/chase', wrap(async (req, res) => { res.json(await chaseAll()); }));
 
 /* ---------- one-off data fixes (each runs once) ---------- */
 const BOX_FOR_SET = [[/delta reign/i, 'delta-reign'], [/30th/i, '30th-celebration-jp'], [/^151$/i, 'sv151-pack'], [/black bolt|white flare/i, 'unova-heavy-hitters']];
